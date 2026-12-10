@@ -1,0 +1,505 @@
+import csv
+import gzip
+import io
+import json
+import os
+import shutil
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from patchfirst import __version__
+from patchfirst.cli import app
+from patchfirst.feeds import cache
+from patchfirst.feeds.epss import EPSS_URL
+from patchfirst.feeds.kev import KEV_URL
+from patchfirst.models import FeedError
+
+FIXTURES = Path(__file__).parent / "fixtures"
+NESSUS = str(FIXTURES / "sample.nessus")
+OPENVAS = str(FIXTURES / "sample_openvas.xml")
+WIDE = {"COLUMNS": "220"}
+DATA_LINE = (
+    "Data: CISA KEV (2026-12-01), EPSS by FIRST.org (2026-12-09) – see https://www.first.org/epss"
+)
+
+runner = CliRunner()
+
+
+@pytest.fixture
+def cache_dir(tmp_path, monkeypatch):
+    """An isolated cache directory, pre-filled with fresh fixture feeds."""
+    directory = tmp_path / "cache"
+    directory.mkdir()
+    shutil.copy(FIXTURES / "kev_sample.json", directory / "kev.json")
+    (directory / "epss.csv.gz").write_bytes(
+        gzip.compress((FIXTURES / "epss_sample.csv").read_bytes())
+    )
+    monkeypatch.setattr(cache, "default_cache_dir", lambda: directory)
+    return directory
+
+
+@pytest.fixture
+def empty_cache_dir(tmp_path, monkeypatch):
+    directory = tmp_path / "empty-cache"
+    monkeypatch.setattr(cache, "default_cache_dir", lambda: directory)
+    return directory
+
+
+def _age(path: Path, hours: float) -> None:
+    stamp = (datetime.now(UTC) - timedelta(hours=hours)).timestamp()
+    os.utime(path, (stamp, stamp))
+
+
+def _csv_rows(stdout: str) -> list[dict]:
+    return list(csv.DictReader(io.StringIO(stdout)))
+
+
+# --- basics ----------------------------------------------------------------------------------
+
+
+def test_help_lists_commands():
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    for command in ("analyze", "update", "info"):
+        assert command in result.output
+
+
+def test_version():
+    result = runner.invoke(app, ["--version"])
+    assert result.exit_code == 0
+    assert __version__ in result.output
+
+
+# --- analyze: formats --------------------------------------------------------------------------
+
+
+def test_analyze_csv(cache_dir, tmp_path):
+    exposed = tmp_path / "hosts.txt"
+    exposed.write_text("# internet-facing\n192.0.2.10  # app01\n\n", encoding="utf-8")
+    result = runner.invoke(app, ["analyze", NESSUS, "--format", "csv", "--exposed", str(exposed)])
+    assert result.exit_code == 0, result.output
+    rows = _csv_rows(result.stdout)
+    assert len(rows) == 8  # 13 scanner items: EternalBlue and BlueKeep deduplicated, 3 info hidden
+    first = rows[0]
+    assert (first["rank"], first["tier"], first["cve"]) == ("1", "1", "CVE-2021-44228")
+    assert first["exposed"] == "true"
+    assert first["in_kev"] == "true"
+    assert first["kev_date_added"] == "2021-12-10"
+    assert first["host"] == "192.0.2.10"
+    assert first["ports"] == "8080"
+    assert [r["tier"] for r in rows] == ["1", "2", "2", "2", "3", "3", "4", "4"]
+    assert next(r for r in rows if r["cve"] == "CVE-2017-0144")["occurrences"] == "2"
+
+
+def test_analyze_json(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS, "--format", "json", "--top", "3"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert len(data["results"]) == 3
+    sources = data["summary"].pop("sources")
+    assert data["summary"] == {
+        "raw_findings": 13,
+        "unique_findings": 11,
+        "in_kev": 4,
+        "shown": 3,
+        "hidden_info": 3,
+        "hidden_below_min_severity": 0,
+    }
+    assert sources == [
+        {
+            "name": "CISA KEV",
+            "date": "2026-12-01",
+            "url": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
+            "feed_url": KEV_URL,
+        },
+        {
+            "name": "EPSS (FIRST.org)",
+            "date": "2026-12-09",
+            "url": "https://www.first.org/epss",
+            "feed_url": EPSS_URL,
+        },
+    ]
+    assert data["feeds"]["kev"]["catalog_version"] == "2026.12.01"
+    assert data["feeds"]["epss"]["model_version"] == "v2026.06.15"
+    top = data["results"][0]
+    assert top["cve"] == "CVE-2021-44228"
+    assert top["all_cves"] == ["CVE-2021-44228"]
+    assert top["ports"] == [{"port": 8080, "protocol": "tcp"}]
+    assert top["tier"] == 2  # no --exposed file given, so not tier 1
+    assert top["epss"] == pytest.approx(0.94444)
+
+
+def test_analyze_table_has_summary_freshness_and_reason(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS], env=WIDE)
+    assert result.exit_code == 0, result.output
+    assert "13 findings → 11 unique → 4 in KEV → top 8 shown" in result.stdout
+    assert "3 informational findings hidden (use --include-info)" in result.stdout
+    assert DATA_LINE in result.stdout
+    assert result.stdout.rstrip("\n").splitlines()[-1] == DATA_LINE  # under the table
+    assert "CVE-2021-44228" in result.stdout
+    assert "In CISA KEV since 2021-12-10" in result.stdout
+    assert "192.0.2.10:8080" in result.stdout
+
+
+def test_analyze_openvas_file(cache_dir):
+    result = runner.invoke(app, ["analyze", OPENVAS, "--format", "csv"])
+    assert result.exit_code == 0, result.output
+    rows = _csv_rows(result.stdout)
+    assert {r["source"] for r in rows} == {"openvas"}
+    assert rows[0]["cve"] in {"CVE-2021-44228", "CVE-2019-0708", "CVE-2017-0144"}
+
+
+def test_top_limits_rows(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS, "--format", "csv", "-n", "2"])
+    assert len(_csv_rows(result.stdout)) == 2
+
+
+def test_output_file_keeps_stdout_clean(cache_dir, tmp_path):
+    target = tmp_path / "result.csv"
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "csv", "-o", str(target)])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == ""
+    assert len(_csv_rows(target.read_text(encoding="utf-8"))) == 8
+
+
+def test_table_output_file_is_plain_text(cache_dir, tmp_path):
+    target = tmp_path / "result.txt"
+    result = runner.invoke(app, ["analyze", NESSUS, "-o", str(target)])
+    assert result.exit_code == 0, result.output
+    text = target.read_text(encoding="utf-8")
+    assert "CVE-2021-44228" in text
+    assert "\x1b[" not in text
+
+
+def test_output_must_not_overwrite_scan_file(cache_dir, tmp_path):
+    scan = tmp_path / "scan.nessus"
+    shutil.copy(NESSUS, scan)
+    result = runner.invoke(app, ["analyze", str(scan), "-f", "csv", "-o", str(scan)])
+    assert result.exit_code == 1
+    assert "must not be the scan file" in result.output
+    assert scan.read_bytes() == Path(NESSUS).read_bytes()
+
+
+# --- analyze: feeds, warnings, errors ----------------------------------------
+
+
+def test_offline_without_cache_points_to_update(empty_cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS, "--offline", "-f", "csv"])
+    assert result.exit_code == 1
+    assert "patchfirst update" in result.output
+    assert result.stdout == ""
+
+
+def test_offline_with_stale_cache_warns_but_works(cache_dir):
+    _age(cache_dir / "kev.json", hours=60)
+    result = runner.invoke(app, ["analyze", NESSUS, "--offline", "-f", "csv"])
+    assert result.exit_code == 0, result.output
+    assert "KEV cache is 60h old" in result.stderr
+    assert len(_csv_rows(result.stdout)) == 8  # stdout stays pure CSV
+
+
+def test_unmatched_exposed_entries_are_reported(cache_dir, tmp_path):
+    exposed = tmp_path / "hosts.txt"
+    exposed.write_text("192.0.2.10\nweb.example.org\n", encoding="utf-8")
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "csv", "--exposed", str(exposed)])
+    assert result.exit_code == 0
+    assert "1 entry in the exposed file did not match" in result.stderr
+    assert "web.example.org" in result.stderr
+
+
+def test_unreadable_scan_file_gives_clean_error(cache_dir, tmp_path):
+    bad = tmp_path / "bad.nessus"
+    bad.write_text("this is not xml", encoding="utf-8")
+    result = runner.invoke(app, ["analyze", str(bad)])
+    assert result.exit_code == 1
+    assert "Malformed XML" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_xxe_file_is_refused_cleanly(cache_dir, tmp_path):
+    bad = tmp_path / "evil.nessus"
+    bad.write_text(
+        '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]>'
+        "<NessusClientData_v2>&e;</NessusClientData_v2>",
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["analyze", str(bad)])
+    assert result.exit_code == 1
+    assert "unsafe XML" in result.output
+
+
+def test_scan_without_findings_is_not_an_error(cache_dir, tmp_path):
+    empty = tmp_path / "empty.nessus"
+    empty.write_text("<NessusClientData_v2><Report/></NessusClientData_v2>", encoding="utf-8")
+    result = runner.invoke(app, ["analyze", str(empty)])
+    assert result.exit_code == 0
+    assert "No findings" in result.output
+
+
+def test_missing_scan_file_is_a_usage_error(cache_dir):
+    result = runner.invoke(app, ["analyze", "no-such-file.nessus"])
+    assert result.exit_code == 2
+
+
+def test_scanner_text_is_not_interpreted_as_markup(cache_dir, tmp_path):
+    scan = tmp_path / "evil.nessus"
+    scan.write_text(
+        "<NessusClientData_v2><Report><ReportHost name='h'>"
+        "<ReportItem pluginID='1' port='1' protocol='tcp' severity='1' "
+        "pluginName='[bold red]X[/bold red]'/>"
+        "</ReportHost></Report></NessusClientData_v2>",
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["analyze", str(scan)], env=WIDE)
+    assert result.exit_code == 0, result.output
+    assert "[bold red]X[/bold red]" in result.stdout  # shown literally, not interpreted
+
+
+# --- update / info ----------------------------------------------------------
+
+
+def _fake_download(monkeypatch, *, fail=()):
+    kev = (FIXTURES / "kev_sample.json").read_bytes()
+    epss = gzip.compress((FIXTURES / "epss_sample.csv").read_bytes())
+
+    def download(url, *, client=None):
+        if any(token in url for token in fail):
+            raise FeedError(f"Download failed for {url}: HTTP 503")
+        return kev if "cisa.gov" in url else epss
+
+    monkeypatch.setattr(cache, "download", download)
+
+
+def test_update_downloads_both_feeds(empty_cache_dir, monkeypatch):
+    _fake_download(monkeypatch)
+    result = runner.invoke(app, ["update"])
+    assert result.exit_code == 0, result.output
+    assert "KEV: updated" in result.output
+    assert "4 entries" in result.output
+    assert "EPSS: updated" in result.output
+    assert (empty_cache_dir / "kev.json").exists()
+    assert (empty_cache_dir / "epss.csv.gz").exists()
+
+
+def test_update_failure_exits_nonzero_even_with_old_cache(cache_dir, monkeypatch):
+    _fake_download(monkeypatch, fail=("empiricalsecurity",))
+    result = runner.invoke(app, ["update"])
+    assert result.exit_code == 1
+    assert "KEV: updated" in result.output
+    assert "EPSS" in result.output
+    assert "HTTP 503" in result.output
+
+
+def test_info_without_cache(empty_cache_dir):
+    result = runner.invoke(app, ["info"], env=WIDE)
+    assert result.exit_code == 0
+    assert "not cached" in result.output
+    assert "patchfirst update" in result.output
+
+
+def test_info_with_cache(cache_dir):
+    _age(cache_dir / "epss.csv.gz", hours=40)
+    result = runner.invoke(app, ["info"], env=WIDE)
+    assert result.exit_code == 0, result.output
+    assert "fresh" in result.output
+    assert "stale" in result.output
+    assert "2026.12.01" in result.output
+    assert "v2026.06.15" in result.output
+
+
+# --- --exposed matches IP and FQDN ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("scan", [NESSUS, OPENVAS])
+@pytest.mark.parametrize("entry", ["192.0.2.10", "app01.lab.example", "APP01.LAB.EXAMPLE."])
+def test_exposed_matches_ip_or_fqdn(cache_dir, tmp_path, scan, entry):
+    exposed = tmp_path / "hosts.txt"
+    exposed.write_text(f"{entry}\n", encoding="utf-8")
+    result = runner.invoke(app, ["analyze", scan, "-f", "csv", "--exposed", str(exposed)])
+    assert result.exit_code == 0, result.output
+    assert "did not match" not in result.stderr
+    rows = _csv_rows(result.stdout)
+    assert {r["host"] for r in rows if r["exposed"] == "true"} == {"192.0.2.10"}
+
+
+def test_fqdn_that_matches_nothing_is_still_reported(cache_dir, tmp_path):
+    exposed = tmp_path / "hosts.txt"
+    exposed.write_text("app01.lab.example\nnope.lab.example\n", encoding="utf-8")
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "csv", "--exposed", str(exposed)])
+    assert "1 entry in the exposed file did not match" in result.stderr
+    assert "nope.lab.example" in result.stderr
+    assert "app01.lab.example" not in result.stderr
+
+
+# --- informational findings and --min-severity ---------------------------------------------------
+
+
+def _titles(result):
+    return {r["title"] for r in _csv_rows(result.stdout)}
+
+
+def test_info_findings_are_hidden_by_default_with_a_note(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "csv"])
+    assert result.exit_code == 0, result.output
+    titles = _titles(result)
+    assert not titles & {"Nessus Scan Information", "OS Identification"}
+    assert "3 informational findings hidden (use --include-info)" in result.stderr
+    assert result.stdout.startswith("rank,")  # the note stays off stdout
+
+
+def test_include_info_brings_them_back(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "csv", "--include-info", "--top", "100"])
+    assert len(_csv_rows(result.stdout)) == 11
+    assert {"Nessus Scan Information", "OS Identification"} <= _titles(result)
+    assert "hidden" not in result.stderr
+
+
+def test_openvas_log_results_are_hidden_by_default(cache_dir):
+    hidden = runner.invoke(app, ["analyze", OPENVAS, "-f", "csv"])
+    shown = runner.invoke(app, ["analyze", OPENVAS, "-f", "csv", "--include-info"])
+    assert len(_csv_rows(shown.stdout)) - len(_csv_rows(hidden.stdout)) == 2
+    assert "2 informational findings hidden" in hidden.stderr
+
+
+def test_min_severity_hides_findings_below_it(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "csv", "--min-severity", "high"])
+    assert result.exit_code == 0, result.output
+    rows = _csv_rows(result.stdout)
+    # tier 4 findings rated medium (SWEET32, self-signed certificate) are gone ...
+    assert {r["scanner_severity"] for r in rows if r["tier"] == "4"} == set()
+    # ... while tier 3 OpenSSH (rated medium, EPSS 12%) stays.
+    assert "CVE-2023-38408" in {r["cve"] for r in rows}
+    assert "2 findings below --min-severity high hidden" in result.stderr
+
+
+def test_min_severity_never_hides_kev_even_with_an_info_label(cache_dir, tmp_path):
+    scan = tmp_path / "kev-info.nessus"
+    scan.write_text(
+        "<NessusClientData_v2><Report><ReportHost name='h'>"
+        "<ReportItem pluginID='1' port='80' protocol='tcp' severity='0' pluginName='Odd label'>"
+        "<cve>CVE-2021-44228</cve></ReportItem>"
+        "<ReportItem pluginID='2' port='0' protocol='tcp' severity='0' pluginName='Plain info'/>"
+        "</ReportHost></Report></NessusClientData_v2>",
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["analyze", str(scan), "-f", "csv", "--min-severity", "critical"])
+    rows = _csv_rows(result.stdout)
+    assert [r["title"] for r in rows] == ["Odd label"]
+    assert rows[0]["in_kev"] == "true"
+    assert "1 informational finding hidden" in result.stderr
+
+
+def test_table_summary_lists_hidden_findings(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS], env=WIDE)
+    assert "3 informational findings hidden (use --include-info)" in result.stdout
+
+
+def test_invalid_min_severity_is_rejected(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS, "--min-severity", "info"])
+    assert result.exit_code == 2
+
+
+def test_tcp_and_udp_ports_of_one_cve_are_listed_separately(cache_dir, tmp_path):
+    items = "".join(
+        f"<ReportItem pluginID='{i}' port='{port}' protocol='{proto}' severity='3' "
+        "pluginName='DNS flaw'><cve>CVE-2021-44228</cve></ReportItem>"
+        for i, (port, proto) in enumerate([(53, "udp"), (53, "tcp"), (443, "tcp")], start=1)
+    )
+    scan = tmp_path / "dns.nessus"
+    scan.write_text(
+        "<NessusClientData_v2><Report><ReportHost name='dns01'>"
+        f"{items}</ReportHost></Report></NessusClientData_v2>",
+        encoding="utf-8",
+    )
+    csv_result = runner.invoke(app, ["analyze", str(scan), "-f", "csv"])
+    (row,) = _csv_rows(csv_result.stdout)
+    assert row["ports"] == "53, 443 (+1)"  # 53/udp is the hidden third entry
+    assert row["occurrences"] == "3"
+    json_result = runner.invoke(app, ["analyze", str(scan), "-f", "json"])
+    ports = json.loads(json_result.stdout)["results"][0]["ports"]
+    assert ports == [
+        {"port": 53, "protocol": "tcp"},
+        {"port": 443, "protocol": "tcp"},
+        {"port": 53, "protocol": "udp"},
+    ]
+    table = runner.invoke(app, ["analyze", str(scan)], env=WIDE)
+    assert "dns01:53, 443 (+1)" in table.stdout
+
+
+# --- CIDR in the --exposed file ---------------------------------------------------------------
+
+
+def test_exposed_file_accepts_cidr_networks(cache_dir, tmp_path):
+    exposed = tmp_path / "hosts.txt"
+    exposed.write_text("# dmz\n192.0.2.16/29\n", encoding="utf-8")  # .16-.23: only .20
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "csv", "--exposed", str(exposed)])
+    assert result.exit_code == 0, result.output
+    assert "did not match" not in result.stderr
+    flagged = {r["host"] for r in _csv_rows(result.stdout) if r["exposed"] == "true"}
+    assert flagged == {"192.0.2.20"}  # .10 and .30 are outside the network
+
+
+def test_exposed_mixed_file_with_bad_lines_warns_with_line_numbers_and_carries_on(
+    cache_dir, tmp_path
+):
+    exposed = tmp_path / "hosts.txt"
+    exposed.write_text(
+        "192.0.2.30\n203.0.113.0/33\napp01.lab.example\nnot an ip: 999.1.1.1\n198.51.100.0/24\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "csv", "--exposed", str(exposed)])
+    assert result.exit_code == 0, result.output
+    assert "hosts.txt line 2: '203.0.113.0/33' is not a valid" in result.stderr
+    assert "line 4" in result.stderr
+    flagged = {r["host"] for r in _csv_rows(result.stdout) if r["exposed"] == "true"}
+    assert flagged == {"192.0.2.10", "192.0.2.30"}  # .10 via its FQDN, .30 by address
+    # a network that contains no scanned host is reported like any other unmatched entry
+    assert "198.51.100.0/24" in result.stderr
+    assert "did not match any scanned host" in result.stderr
+
+
+def test_exposed_ipv6_network_end_to_end(cache_dir, tmp_path):
+    scan = tmp_path / "v6.nessus"
+    scan.write_text(
+        "<NessusClientData_v2><Report><ReportHost name='2001:db8::10'>"
+        "<ReportItem pluginID='1' port='443' protocol='tcp' severity='3' pluginName='p'>"
+        "<cve>CVE-2021-44228</cve></ReportItem></ReportHost></Report></NessusClientData_v2>",
+        encoding="utf-8",
+    )
+    exposed = tmp_path / "hosts.txt"
+    exposed.write_text("2001:DB8::/32\n", encoding="utf-8")
+    result = runner.invoke(app, ["analyze", str(scan), "-f", "csv", "--exposed", str(exposed)])
+    (row,) = _csv_rows(result.stdout)
+    assert (row["exposed"], row["tier"]) == ("true", "1")
+    assert "did not match" not in result.stderr
+
+
+# --- attribution ---------------------------------------------------------------------------------
+
+
+def test_csv_has_no_attribution_line_and_unchanged_columns(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "csv"])
+    assert "Data:" not in result.stdout
+    assert result.stdout.startswith("rank,tier,cve,all_cves,title,host,ports,cvss,")
+
+
+def test_table_written_to_a_file_ends_with_the_attribution_line(cache_dir, tmp_path):
+    target = tmp_path / "out.txt"
+    result = runner.invoke(app, ["analyze", NESSUS, "-o", str(target)])
+    assert result.exit_code == 0, result.output
+    assert target.read_text(encoding="utf-8").rstrip("\n").splitlines()[-1] == DATA_LINE
+
+
+def test_info_shows_the_attribution_line(cache_dir):
+    result = runner.invoke(app, ["info"], env=WIDE)
+    assert result.output.rstrip("\n").splitlines()[-1] == DATA_LINE
+
+
+def test_info_attribution_line_without_a_cache(empty_cache_dir):
+    result = runner.invoke(app, ["info"], env=WIDE)
+    assert result.output.rstrip("\n").splitlines()[-1] == (
+        "Data: CISA KEV (not cached), EPSS by FIRST.org (not cached) – see https://www.first.org/epss"
+    )

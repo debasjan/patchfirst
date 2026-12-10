@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77"]  # 77+ understands the SPDX `license` string below
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "patchfirst"
+version = "0.1.0"
+description = "Rank vulnerability scanner findings by real-world exploitation risk (EPSS + CISA KEV)."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "debasjan" }]
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.12",
+    "rich>=13",
+    "httpx>=0.27",
+    "defusedxml>=0.7",
+    "platformdirs>=4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[project.urls]
+Homepage = "https://github.com/debasjan/patchfirst"
+Repository = "https://github.com/debasjan/patchfirst"
+Issues = "https://github.com/debasjan/patchfirst/issues"
+
+[project.scripts]
+patchfirst = "patchfirst.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is the normal way to write pytest tests
+"tests/**" = ["S101"]

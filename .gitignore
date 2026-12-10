@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.cache/
+
+# Secrets
+.env
+.env.*
+
+# Private working instructions for the owner; not part of the public repository.
+CLAUDE.md
+
+# Real scan files must never be committed.
+# Only synthetic fixtures under tests/fixtures/ are allowed.
+*.nessus
+*.xml
+!tests/fixtures/**
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

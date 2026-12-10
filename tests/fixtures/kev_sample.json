@@ -1,0 +1,60 @@
+{
+  "title": "SYNTHETIC test data in the shape of the CISA KEV catalog",
+  "catalogVersion": "2026.12.01",
+  "dateReleased": "2026-12-01T14:00:00.000Z",
+  "count": 4,
+  "vulnerabilities": [
+    {
+      "cveID": "CVE-2021-44228",
+      "vendorProject": "Apache",
+      "product": "Log4j2",
+      "vulnerabilityName": "Apache Log4j2 Remote Code Execution Vulnerability",
+      "dateAdded": "2021-12-10",
+      "shortDescription": "Synthetic description.",
+      "requiredAction": "Synthetic.",
+      "dueDate": "2021-12-24",
+      "knownRansomwareCampaignUse": "Known",
+      "notes": "",
+      "cwes": ["CWE-20"]
+    },
+    {
+      "cveID": "CVE-2017-0144",
+      "vendorProject": "Microsoft",
+      "product": "SMBv1",
+      "vulnerabilityName": "Microsoft SMBv1 Remote Code Execution Vulnerability",
+      "dateAdded": "2021-11-03",
+      "shortDescription": "Synthetic description.",
+      "requiredAction": "Synthetic.",
+      "dueDate": "2022-05-03",
+      "knownRansomwareCampaignUse": "Known",
+      "notes": "",
+      "cwes": ["CWE-20"]
+    },
+    {
+      "cveID": "CVE-2019-0708",
+      "vendorProject": "Microsoft",
+      "product": "Remote Desktop Services",
+      "vulnerabilityName": "Microsoft Remote Desktop Services Remote Code Execution Vulnerability",
+      "dateAdded": "2021-11-03",
+      "shortDescription": "Synthetic description.",
+      "requiredAction": "Synthetic.",
+      "dueDate": "2022-05-03",
+      "knownRansomwareCampaignUse": "Unknown",
+      "notes": "",
+      "cwes": ["CWE-416"]
+    },
+    {
+      "cveID": "CVE-2014-6271",
+      "vendorProject": "GNU",
+      "product": "Bash",
+      "vulnerabilityName": "GNU Bash OS Command Injection Vulnerability",
+      "dateAdded": "2022-01-24",
+      "shortDescription": "Synthetic description.",
+      "requiredAction": "Synthetic.",
+      "dueDate": "2022-07-24",
+      "knownRansomwareCampaignUse": "Unknown",
+      "notes": "",
+      "cwes": ["CWE-78"]
+    }
+  ]
+}

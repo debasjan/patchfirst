@@ -1,0 +1,130 @@
+<?xml version="1.0" ?>
+<NessusClientData_v2>
+  <Policy>
+    <policyName>Synthetic test policy</policyName>
+  </Policy>
+  <Report name="synthetic-fixture">
+
+    <ReportHost name="192.0.2.10">
+      <HostProperties>
+        <tag name="host-ip">192.0.2.10</tag>
+        <tag name="host-fqdn">app01.lab.example</tag>
+        <tag name="operating-system">Linux Kernel 5.15</tag>
+      </HostProperties>
+      <ReportItem port="8080" svc_name="www" protocol="tcp" severity="4" pluginID="900001" pluginName="Apache Log4j 2.x RCE (Log4Shell)" pluginFamily="Misc.">
+        <description>Synthetic description.</description>
+        <fname>synthetic_log4shell.nasl</fname>
+        <plugin_modification_date>2021/12/20</plugin_modification_date>
+        <plugin_name>Apache Log4j 2.x RCE (Log4Shell)</plugin_name>
+        <plugin_publication_date>2021/12/10</plugin_publication_date>
+        <plugin_type>remote</plugin_type>
+        <risk_factor>Critical</risk_factor>
+        <script_version>1.0</script_version>
+        <solution>Synthetic solution.</solution>
+        <synopsis>Synthetic synopsis.</synopsis>
+        <cve>CVE-2021-44228</cve>
+        <cvss_base_score>9.3</cvss_base_score>
+        <cvss_vector>CVSS2#AV:N/AC:M/Au:N/C:C/I:C/A:C</cvss_vector>
+        <cvss3_base_score>10.0</cvss3_base_score>
+        <cvss3_vector>CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H</cvss3_vector>
+        <exploit_available>true</exploit_available>
+        <vpr_score>9.6</vpr_score>
+        <xref>CWE:502</xref>
+        <plugin_output>Synthetic plugin output.</plugin_output>
+      </ReportItem>
+      <ReportItem port="22" svc_name="ssh" protocol="tcp" severity="2" pluginID="900002" pluginName="OpenSSH multiple vulnerabilities" pluginFamily="Misc.">
+        <description>Synthetic description. One plugin, several CVEs.</description>
+        <risk_factor>Medium</risk_factor>
+        <cve>CVE-2023-38408</cve>
+        <cve>CVE-2023-48795</cve>
+        <cvss_base_score>6.8</cvss_base_score>
+        <cvss3_base_score>9.8</cvss3_base_score>
+      </ReportItem>
+      <ReportItem port="443" svc_name="www" protocol="tcp" severity="2" pluginID="900003" pluginName="SSL Self-Signed Certificate" pluginFamily="General">
+        <description>Synthetic description. No CVE attached.</description>
+        <risk_factor>Medium</risk_factor>
+      </ReportItem>
+      <ReportItem port="0" svc_name="general" protocol="tcp" severity="0" pluginID="900004" pluginName="Host Fully Qualified Domain Name (FQDN) Resolution" pluginFamily="General">
+        <description>Synthetic informational item.</description>
+        <risk_factor>None</risk_factor>
+      </ReportItem>
+    </ReportHost>
+
+    <ReportHost name="192.0.2.20">
+      <HostProperties>
+        <tag name="host-ip">192.0.2.20</tag>
+        <tag name="host-fqdn">fs01.lab.example</tag>
+        <tag name="operating-system">Microsoft Windows Server 2008 R2</tag>
+      </HostProperties>
+      <ReportItem port="445" svc_name="cifs" protocol="tcp" severity="4" pluginID="900005" pluginName="MS17-010: Security Update for SMB (EternalBlue)" pluginFamily="Windows">
+        <description>Synthetic description.</description>
+        <risk_factor>Critical</risk_factor>
+        <cve>CVE-2017-0144</cve>
+        <cvss_base_score>9.3</cvss_base_score>
+        <cvss3_base_score>8.1</cvss3_base_score>
+      </ReportItem>
+      <!-- Same CVE on the same host, reported by a second plugin: must be deduplicated. -->
+      <ReportItem port="445" svc_name="cifs" protocol="tcp" severity="4" pluginID="900006" pluginName="SMBv1 remote code execution check (EternalBlue, alternate plugin)" pluginFamily="Windows">
+        <description>Synthetic description.</description>
+        <risk_factor>Critical</risk_factor>
+        <cve>CVE-2017-0144</cve>
+        <cvss_base_score>9.3</cvss_base_score>
+      </ReportItem>
+      <!-- Informational (severity 0): hidden by default, no CVE. -->
+      <ReportItem port="0" svc_name="general" protocol="tcp" severity="0" pluginID="900011" pluginName="Nessus Scan Information" pluginFamily="Settings">
+        <description>Synthetic informational item.</description>
+        <risk_factor>None</risk_factor>
+        <plugin_type>summary</plugin_type>
+      </ReportItem>
+      <!-- Critical, but no CVE: unsupported OS. Must not be buried among the unranked findings. -->
+      <ReportItem port="0" svc_name="general" protocol="tcp" severity="4" pluginID="900010" pluginName="Unsupported Windows OS (remote)" pluginFamily="Windows">
+        <description>Synthetic description. The operating system no longer receives security updates.</description>
+        <risk_factor>Critical</risk_factor>
+        <cvss_base_score>10.0</cvss_base_score>
+        <cvss3_base_score>10.0</cvss3_base_score>
+        <unsupported_by_vendor>true</unsupported_by_vendor>
+      </ReportItem>
+      <!-- Same CVE, same host, UDP transport: merges into BlueKeep and shows up as 3389/udp. -->
+      <ReportItem port="3389" svc_name="msrdp" protocol="udp" severity="4" pluginID="900013" pluginName="Remote Desktop RCE (BlueKeep, UDP transport)" pluginFamily="Windows">
+        <description>Synthetic description.</description>
+        <risk_factor>Critical</risk_factor>
+        <cve>CVE-2019-0708</cve>
+        <cvss_base_score>10.0</cvss_base_score>
+      </ReportItem>
+      <ReportItem port="3389" svc_name="msrdp" protocol="tcp" severity="4" pluginID="900007" pluginName="Remote Desktop RCE (BlueKeep)" pluginFamily="Windows">
+        <description>Synthetic description.</description>
+        <risk_factor>Critical</risk_factor>
+        <cve>CVE-2019-0708</cve>
+        <cvss_base_score>10.0</cvss_base_score>
+        <cvss3_base_score>9.8</cvss3_base_score>
+      </ReportItem>
+    </ReportHost>
+
+    <ReportHost name="192.0.2.30">
+      <HostProperties>
+        <tag name="host-ip">192.0.2.30</tag>
+        <tag name="host-fqdn">legacy01.lab.example</tag>
+        <tag name="operating-system">Linux Kernel 2.6</tag>
+      </HostProperties>
+      <ReportItem port="0" svc_name="general" protocol="tcp" severity="0" pluginID="900012" pluginName="OS Identification" pluginFamily="General">
+        <description>Synthetic informational item.</description>
+        <risk_factor>None</risk_factor>
+        <plugin_type>combined</plugin_type>
+      </ReportItem>
+      <ReportItem port="80" svc_name="www" protocol="tcp" severity="4" pluginID="900008" pluginName="GNU Bash RCE via CGI (Shellshock)" pluginFamily="CGI abuses">
+        <description>Synthetic description.</description>
+        <risk_factor>Critical</risk_factor>
+        <cve>CVE-2014-6271</cve>
+        <cvss_base_score>10.0</cvss_base_score>
+      </ReportItem>
+      <ReportItem port="443" svc_name="www" protocol="tcp" severity="2" pluginID="900009" pluginName="SSL/TLS 64-bit block cipher vulnerability (SWEET32)" pluginFamily="General">
+        <description>Synthetic description. Low-risk CVE.</description>
+        <risk_factor>Medium</risk_factor>
+        <cve>CVE-2016-2183</cve>
+        <cvss_base_score>5.0</cvss_base_score>
+        <cvss3_base_score>7.5</cvss3_base_score>
+      </ReportItem>
+    </ReportHost>
+
+  </Report>
+</NessusClientData_v2>

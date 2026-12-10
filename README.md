@@ -1,0 +1,233 @@
+# PatchFirst
+
+**Which 10 things should I patch this week?**
+
+PatchFirst reads a vulnerability scanner export (Nessus or OpenVAS/Greenbone) and ranks the findings by
+*real-world exploitation risk*, not just by severity. It answers with a short, explained list instead of
+a 3,000-row spreadsheet sorted by CVSS.
+
+- Reads `.nessus` (v2) and OpenVAS/Greenbone XML reports, detected from the file content.
+- Ranks with [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) (known exploited in the wild),
+  [EPSS](https://www.first.org/epss/) (probability of exploitation in the next 30 days), CVSS, and which hosts
+  you tell it are internet-facing.
+- Every result carries a plain-English reason, so you can defend the order to your boss or your change board.
+- **It never scans anything.** It only parses files you give it and downloads two public feeds. No telemetry;
+  your scan data never leaves your machine.
+
+> Status: early MVP. Interfaces may change.
+
+## Why EPSS + KEV instead of CVSS alone?
+
+CVSS describes how bad a vulnerability *could* be. It says nothing about whether anyone is actually
+exploiting it. In a typical scan, a large share of findings are "High" or "Critical" by CVSS, and patching
+all of them first is not realistic.
+
+Two public signals answer the question CVSS does not:
+
+- **CISA KEV** is a curated list of vulnerabilities with confirmed exploitation in the wild. It is far
+  smaller than the set of all CVEs, so a hit on it is a strong, low-noise signal.
+- **EPSS** is a daily-updated model that estimates the probability a CVE will be exploited in the next 30
+  days. It helps rank the large middle ground that is not (yet) in KEV.
+
+PatchFirst puts KEV hits first (internet-facing ones before the rest), then everything with a high EPSS,
+and sorts inside each group by EPSS, CVSS and exposure. CVSS is still shown and used as a tie-breaker.
+
+## Install
+
+Requires Python 3.12 or newer. Not published on PyPI yet, so install from a checkout:
+
+```powershell
+git clone https://github.com/debasjan/patchfirst.git
+cd patchfirst
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1        # Linux/macOS: source .venv/bin/activate
+pip install -e .
+```
+
+For development (tests and linting): `pip install -e ".[dev]"`.
+
+## Usage
+
+```
+patchfirst analyze <scanfile> [--top 10] [--exposed hosts.txt] [--include-info]
+                              [--min-severity low|medium|high|critical]
+                              [--format table|csv|json] [--output FILE] [--offline]
+patchfirst update      # refresh the EPSS + KEV cache
+patchfirst info        # show cache status and feed dates
+```
+
+```powershell
+# The 10 most urgent findings, as a table
+patchfirst analyze scan.nessus
+
+# Tell it which hosts are internet-facing (host names, IPs or CIDR networks, one per line)
+patchfirst analyze scan.nessus --exposed internet-facing.txt
+
+# Hide the low-rated noise too (KEV and high-EPSS findings are never hidden)
+patchfirst analyze scan.nessus --min-severity medium
+
+# Informational findings are hidden by default; bring them back
+patchfirst analyze scan.nessus --include-info
+
+# Everything, as CSV, to a file
+patchfirst analyze scan.nessus --top 100000 --format csv --output ranked.csv
+
+# Machine-readable; data goes to stdout, warnings to stderr, so piping is safe
+patchfirst analyze scan.nessus --format json | jq '.results[0]'
+```
+
+Feeds are downloaded on first use and cached for 24 hours. `--offline` uses only the cache and warns if it
+is stale. If a refresh fails, PatchFirst falls back to the cached copy and says so. `patchfirst update`,
+by contrast, exits with an error when the refresh fails.
+
+### Marking internet-facing hosts (`--exposed`)
+
+The file has one entry per line; `#` starts a comment. An entry can be a host name or FQDN, a single IP
+address, or a network in CIDR notation, IPv4 or IPv6:
+
+```
+# internet-facing.txt
+203.0.113.0/24          # DMZ
+198.51.100.17           # one address
+2001:db8:10::/48        # IPv6 network
+www.example.org         # host name / FQDN
+```
+
+A host matches by any name the scan reports for it: the report's host name plus, for Nessus, the `host-ip`
+and `host-fqdn` properties and, for OpenVAS, the address and the resolved `hostname`. A host whose address
+lies inside a listed network matches too. Matching ignores case and a trailing dot; IPv6 addresses match
+whatever their spelling. NetBIOS names are not supported.
+
+PatchFirst never stops over this file. A line that is not a valid address, network or host name produces a
+warning with its line number and is skipped; entries that match no scanned host are reported as a warning.
+
+### Hiding noise: informational findings and `--min-severity`
+
+Scanners report a lot of informational items ("Nessus Scan Information", "OS Identification", OpenVAS `Log`
+results). They are **hidden by default** so that they do not fill the top 10; the summary says how many were
+hidden:
+
+```
+12 findings → 11 unique → 4 in KEV → top 8 shown
+3 informational findings hidden (use --include-info)
+```
+
+- `--include-info` shows them again.
+- `--min-severity low|medium|high|critical` also hides findings the scanner rates below that level.
+- The scanner's label never hides a real risk: only tier 4 findings can be hidden. Anything in KEV, or with
+  an EPSS score at or above the threshold, is kept whatever label the scanner gave it. A critical finding
+  without a CVE is kept too.
+- With `--min-severity`, informational findings are hidden even if `--include-info` is given.
+
+### Example
+
+Output on the synthetic files in `tests/fixtures/` (fake hosts, invented EPSS values), with
+`192.0.2.10` marked as internet-facing and `--top 6` (ranks 3 and 4 are left out here to keep it short).
+Rank 1 is a KEV finding on an exposed host (tier 1), rank 2 shows a TCP and a UDP port merged into one
+finding, and rank 6 is a finding without a CVE that the scanner rates critical (tier 3):
+
+```
+13 findings → 11 unique → 4 in KEV → top 6 shown
+3 informational findings hidden (use --include-info)
+
+ #   Tier   CVE                   Title                 Host                 CVSS   EPSS   KEV   Why
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1      1   CVE-2021-44228        Apache Log4j 2.x      192.0.2.10:8080      10.0    94%   yes   In CISA KEV since
+                                  RCE (Log4Shell)                                                2021-12-10 (known
+                                                                                                 ransomware use), EPSS
+                                                                                                 94%, host marked
+                                                                                                 internet-facing.
+ 2      2   CVE-2019-0708         Remote Desktop RCE    192.0.2.20:3389,     10.0    94%   yes   In CISA KEV since
+                                  (BlueKeep, UDP        3389/udp                                 2021-11-03, EPSS 94%.
+                                  transport)
+ ...
+ 5      3   CVE-2023-38408 (+1)   OpenSSH multiple      192.0.2.10:22         9.8    12%   -     Not in CISA KEV, EPSS
+                                  vulnerabilities                                                12% (at or above the
+                                                                                                 10% threshold), host
+                                                                                                 marked
+                                                                                                 internet-facing.
+                                                                                                 Worst of 2 CVEs
+                                                                                                 (CVE-2023-38408).
+ 6      3   no CVE                Unsupported Windows   192.0.2.20           10.0      -   -     No CVE, but the
+                                  OS (remote)                                                    scanner rates it
+                                                                                                 critical (e.g.
+                                                                                                 unsupported OS or
+                                                                                                 default credentials).
+
+Data: CISA KEV (2026-12-01), EPSS by FIRST.org (2026-12-09) – see https://www.first.org/epss
+```
+
+## How findings are ranked
+
+| Tier | Rule |
+|---|---|
+| 1 | In CISA KEV **and** the host is marked internet-facing |
+| 2 | In CISA KEV |
+| 3 | EPSS ≥ 0.10 (configurable in `scoring.Thresholds`), **or** no CVE but the scanner rates it critical |
+| 4 | Everything else |
+
+- Inside a tier: EPSS, then CVSS, then exposure, then scanner severity.
+- A finding with several CVEs is ranked by its **worst** CVE (KEV first, then highest EPSS); all of its CVEs
+  are listed.
+- Findings on the same host with the same worst CVE are merged (for example the same flaw reported by two
+  scanner plugins). The summary line shows how many were merged. If the merged findings sit on several
+  ports, the table and CSV show the first two and a count (`80, 443 (+2)`). TCP is the default and shown
+  bare; other protocols are spelled out and listed after the TCP ports (`80, 443, 53/udp`), so 53/tcp and
+  53/udp never blur together. JSON has the full list as `"ports": [{"port": 53, "protocol": "udp"}, ...]`.
+- Findings **without a CVE** are kept, not dropped. Some of the worst problems (unsupported OS, default
+  credentials, open shares) never get a CVE, so a no-CVE finding that the scanner rates **critical** goes to
+  tier 3, after the CVEs that have a real EPSS score. The rest are tier 4 and rank by scanner severity,
+  after the tier-4 findings that do have a CVE, so they rarely reach a top 10; use `--top` or the CSV
+  export to review them. Scanner severity is the scanner's own opinion, not exploitation data, which is why
+  it never lifts a finding above KEV.
+- Exposure only promotes findings that are already in KEV. An internet-facing host with a low-EPSS CVE stays
+  in tier 4.
+
+The CSV and JSON outputs contain every field (all CVEs, KEV date, ransomware flag, EPSS percentile,
+scanner IDs, number of merged findings, ...). Text taken from the scan is sanitised: control characters are
+stripped and CSV cells that a spreadsheet could read as a formula are prefixed with `'`.
+
+## Security notes
+
+Scanner exports are untrusted input. They are parsed with `defusedxml`: DTDs and entity declarations are
+rejected (no XXE or entity-expansion attacks), files are streamed, and malformed files produce a clean
+error. Nothing from an input file is ever evaluated or executed.
+
+## Data sources
+
+| Feed | Source | Terms |
+|---|---|---|
+| CISA Known Exploited Vulnerabilities catalog | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | Distributed under CC0 1.0. Use of the data does not imply endorsement by CISA or DHS. |
+| EPSS daily scores | `https://epss.empiricalsecurity.com/epss_scores-current.csv.gz` | EPSS scores by FIRST. See EPSS at <https://www.first.org/epss>. |
+
+PatchFirst uses the EPSS daily bulk file rather than the per-CVE API, so a whole scan costs one download
+instead of thousands of requests. `analyze` and `info` print one line crediting both sources, with the date of
+each feed, and the JSON output lists them under `summary.sources` (name, date, URL). It identifies itself as `patchfirst/<version>` and sends no other information.
+
+### Attribution
+
+PatchFirst is an independent project. It is not affiliated with, or endorsed by, CISA, DHS or FIRST.
+
+- **CISA Known Exploited Vulnerabilities (KEV) catalog.** Published by the U.S. Cybersecurity and
+  Infrastructure Security Agency (CISA) and released under
+  [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). No attribution is required; it is given as a
+  courtesy. Catalog: <https://www.cisa.gov/known-exploited-vulnerabilities-catalog>.
+- **Exploit Prediction Scoring System (EPSS).** EPSS scores by FIRST. See EPSS at
+  <https://www.first.org/epss>. Until that is checked, nothing in this
+  repository claims a particular EPSS licence.
+
+## Development
+
+```powershell
+pip install -e ".[dev]"
+pytest
+ruff check .
+ruff format .
+```
+
+Tests never touch the network. All test data under `tests/fixtures/` is synthetic (see its README);
+real scan files must never be committed (`*.nessus` and `*.xml` are git-ignored outside `tests/fixtures/`).
+
+## License
+
+[MIT](LICENSE).

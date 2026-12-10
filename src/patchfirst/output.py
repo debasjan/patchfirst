@@ -1,0 +1,316 @@
+"""Rendering of ranked results: rich table, CSV, JSON.
+
+Scanner output is untrusted text. Before it reaches a terminal or a spreadsheet, control
+characters are stripped (no terminal escape sequences), the rich table never interprets
+markup in it, and CSV cells that a spreadsheet could take for a formula are neutralised.
+"""
+
+import csv
+import io
+import json
+import unicodedata
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from rich import box
+from rich.table import Table
+from rich.text import Text
+
+from patchfirst.feeds.epss import EPSS_URL, EpssScores
+from patchfirst.feeds.kev import KEV_URL, KevCatalog
+from patchfirst.models import Enriched
+
+CSV_COLUMNS = (
+    "rank",
+    "tier",
+    "cve",
+    "all_cves",
+    "title",
+    "host",
+    "ports",
+    "cvss",
+    "epss",
+    "epss_percentile",
+    "in_kev",
+    "kev_date_added",
+    "kev_known_ransomware",
+    "exposed",
+    "scanner_severity",
+    "scanner_id",
+    "source",
+    "occurrences",
+    "score",
+    "reason",
+)
+_TEXT_COLUMNS = frozenset({"cve", "all_cves", "title", "host", "scanner_id", "reason"})
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+@dataclass(frozen=True, slots=True)
+class Summary:
+    raw_findings: int  # as reported by the scanner
+    unique_findings: int  # after merging duplicates
+    in_kev: int  # among the unique findings
+    shown: int
+    hidden_info: int = 0
+    hidden_below_min: int = 0
+    min_severity: str | None = None
+
+    def line(self) -> str:
+        parts = [f"{self.raw_findings:,} findings"]
+        if self.unique_findings != self.raw_findings:
+            parts.append(f"{self.unique_findings:,} unique")
+        parts.append(f"{self.in_kev:,} in KEV")
+        parts.append(f"top {self.shown:,} shown")
+        return " → ".join(parts)
+
+    def notes(self) -> list[str]:
+        """What was filtered out, so the user is never left wondering where findings went."""
+        notes = []
+        if self.hidden_info:
+            n = self.hidden_info
+            notes.append(
+                f"{n:,} informational finding{'s' if n != 1 else ''} hidden (use --include-info)"
+            )
+        if self.hidden_below_min:
+            n = self.hidden_below_min
+            notes.append(
+                f"{n:,} finding{'s' if n != 1 else ''} below --min-severity "
+                f"{self.min_severity} hidden (KEV and high-EPSS findings are never hidden)"
+            )
+        return notes
+
+
+def summarize(
+    raw_findings: int,
+    results: list[Enriched],
+    shown: int,
+    hidden_info: int = 0,
+    hidden_below_min: int = 0,
+    min_severity: str | None = None,
+) -> Summary:
+    """`results` are the findings that passed the filters; hidden ones are only counted."""
+    return Summary(
+        raw_findings=raw_findings,
+        unique_findings=len(results) + hidden_info + hidden_below_min,
+        in_kev=sum(1 for r in results if r.in_kev),
+        shown=shown,
+        hidden_info=hidden_info,
+        hidden_below_min=hidden_below_min,
+        min_severity=min_severity,
+    )
+
+
+# Where each source is credited. The page URLs are the human-readable ones; feed_url is the file
+# PatchFirst actually downloads.
+KEV_PAGE_URL = "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
+EPSS_PAGE_URL = "https://www.first.org/epss"
+
+
+def feed_date(value: datetime | None) -> str:
+    """The date of a feed as shown to the user, or "unknown date"."""
+    return value.date().isoformat() if value else "unknown date"
+
+
+def attribution_line(kev_date: str, epss_date: str) -> str:
+    """One line crediting both data sources; the dates say how fresh the data is."""
+    return f"Data: CISA KEV ({kev_date}), EPSS by FIRST.org ({epss_date}) – see {EPSS_PAGE_URL}"
+
+
+def data_line(kev: KevCatalog, epss: EpssScores) -> str:
+    return attribution_line(feed_date(kev.date_released), feed_date(epss.score_date))
+
+
+def sources(kev: KevCatalog, epss: EpssScores) -> list[dict]:
+    return [
+        {
+            "name": "CISA KEV",
+            "date": _iso_date(kev.date_released),
+            "url": KEV_PAGE_URL,
+            "feed_url": KEV_URL,
+        },
+        {
+            "name": "EPSS (FIRST.org)",
+            "date": _iso_date(epss.score_date),
+            "url": EPSS_PAGE_URL,
+            "feed_url": EPSS_URL,
+        },
+    ]
+
+
+def feed_metadata(kev: KevCatalog, epss: EpssScores) -> dict:
+    return {
+        "kev": {
+            "catalog_version": kev.catalog_version,
+            "date_released": _iso(kev.date_released),
+            "entries": len(kev),
+            "fetched_at": _iso(kev.fetched_at),
+            "stale": kev.stale,
+        },
+        "epss": {
+            "model_version": epss.model_version,
+            "score_date": _iso(epss.score_date),
+            "fetched_at": _iso(epss.fetched_at),
+            "stale": epss.stale,
+        },
+    }
+
+
+# --- table ---------------------------------------------------------------------------------
+
+
+def render_table(results: list[Enriched]) -> Table:
+    # SIMPLE_HEAD has no vertical rules, so the table fits a 120-column terminal.
+    table = Table(box=box.SIMPLE_HEAD, header_style="bold", pad_edge=False)
+    table.add_column("#", justify="right", no_wrap=True)
+    table.add_column("Tier", justify="right", no_wrap=True)
+    table.add_column("CVE", no_wrap=True)
+    table.add_column("Title", overflow="fold", min_width=16)
+    table.add_column("Host", overflow="fold", max_width=18)
+    table.add_column("CVSS", justify="right", no_wrap=True)
+    table.add_column("EPSS", justify="right", no_wrap=True)
+    table.add_column("KEV", no_wrap=True)
+    table.add_column("Why", overflow="fold", min_width=20)
+    for rank, item in enumerate(results, start=1):
+        f = item.finding
+        table.add_row(
+            str(rank),
+            Text(str(item.tier), style="bold red" if item.tier <= 2 else ""),
+            Text(_cve_label(item)),
+            Text(clean(f.title)),
+            Text(clean(_host_label(item))),
+            Text("-" if f.cvss is None else f"{f.cvss:.1f}"),
+            Text("-" if item.epss is None else _percent(item.epss)),
+            Text(_kev_label(item), style="bold red" if item.in_kev else ""),
+            Text(clean(item.reason)),
+        )
+    return table
+
+
+def _cve_label(item: Enriched) -> str:
+    if item.cve is None:
+        return "no CVE"
+    extra = len(item.finding.cves) - 1
+    return f"{item.cve} (+{extra})" if extra > 0 else item.cve
+
+
+def _host_label(item: Enriched) -> str:
+    # One folding column (no separate Ports column) keeps the table within 120 columns.
+    ports = ports_label(_ports(item))
+    return f"{item.finding.host}:{ports}" if ports else item.finding.host
+
+
+def _ports(item: Enriched) -> tuple[tuple[int, str], ...]:
+    # rank_findings always fills item.ports; the fallback covers hand-built results.
+    f = item.finding
+    return item.ports or (((f.port, f.protocol),) if f.port else ())
+
+
+def _port_text(port: int, protocol: str) -> str:
+    """TCP is the default and stays bare; anything else gets its protocol: 53/udp."""
+    return str(port) if protocol in ("", "tcp") else f"{port}/{clean(protocol)}"
+
+
+def ports_label(ports: tuple[tuple[int, str], ...], shown: int = 2) -> str:
+    """The first few ports, then how many more: "80, 443, 53/udp (+2)". "" for none."""
+    label = ", ".join(_port_text(p, proto) for p, proto in ports[:shown])
+    return f"{label} (+{len(ports) - shown})" if len(ports) > shown else label
+
+
+def _kev_label(item: Enriched) -> str:
+    # Ransomware use is spelled out in the reason text and in the CSV/JSON fields.
+    return "yes" if item.in_kev else "-"
+
+
+def _percent(value: float) -> str:
+    return f"{value * 100:.0f}%" if value >= 0.01 else f"{value * 100:.1f}%"
+
+
+# --- CSV / JSON --------------------------------------------------------------------------------
+
+
+def to_csv(results: list[Enriched]) -> str:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(CSV_COLUMNS)
+    for rank, item in enumerate(results, start=1):
+        record = _record(rank, item)
+        record["ports"] = ports_label(_ports(item))  # shortened here, the full list is in JSON
+        writer.writerow([_csv_cell(col, record[col]) for col in CSV_COLUMNS])
+    return buffer.getvalue()
+
+
+def to_json(
+    results: list[Enriched],
+    summary: Summary,
+    kev: KevCatalog,
+    epss: EpssScores,
+    now: datetime | None = None,
+) -> str:
+    document = {
+        "generated_at": _iso(now or datetime.now(UTC)),
+        "summary": {
+            "raw_findings": summary.raw_findings,
+            "unique_findings": summary.unique_findings,
+            "in_kev": summary.in_kev,
+            "shown": summary.shown,
+            "hidden_info": summary.hidden_info,
+            "hidden_below_min_severity": summary.hidden_below_min,
+            "sources": sources(kev, epss),
+        },
+        "feeds": feed_metadata(kev, epss),
+        "results": [_record(rank, item) for rank, item in enumerate(results, start=1)],
+    }
+    return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+
+
+def _record(rank: int, item: Enriched) -> dict:
+    f = item.finding
+    return {
+        "rank": rank,
+        "tier": item.tier,
+        "cve": item.cve,
+        "all_cves": [clean(c) for c in f.cves],
+        "title": clean(f.title),
+        "host": clean(f.host),
+        "ports": [{"port": p, "protocol": clean(proto)} for p, proto in _ports(item)],
+        "cvss": f.cvss,
+        "epss": item.epss,
+        "epss_percentile": item.epss_percentile,
+        "in_kev": item.in_kev,
+        "kev_date_added": item.kev_date_added.isoformat() if item.kev_date_added else None,
+        "kev_known_ransomware": item.kev_known_ransomware,
+        "exposed": item.exposed,
+        "scanner_severity": f.scanner_severity,
+        "scanner_id": clean(f.scanner_id),
+        "source": f.source,
+        "occurrences": item.occurrences,
+        "score": item.score,
+        "reason": clean(item.reason),
+    }
+
+
+def _csv_cell(column: str, value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        value = "; ".join(value)
+    text = str(value)
+    if column in _TEXT_COLUMNS and text.startswith(_FORMULA_PREFIXES):
+        return "'" + text  # keep spreadsheets from evaluating scanner-supplied text
+    return text
+
+
+def clean(text: str) -> str:
+    """Replace control characters (incl. terminal escape sequences) with spaces."""
+    return "".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in text)
+
+
+def _iso_date(value: datetime | None) -> str | None:
+    return value.date().isoformat() if value else None
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
