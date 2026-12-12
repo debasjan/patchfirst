@@ -63,7 +63,7 @@ patchfirst analyze scan.nessus
 # Tell it which hosts are internet-facing (host names, IPs or CIDR networks, one per line)
 patchfirst analyze scan.nessus --exposed internet-facing.txt
 
-# Hide the low-rated noise too (KEV and high-EPSS findings are never hidden)
+# Hide the low-rated noise too (findings in tiers 1-3 are never hidden)
 patchfirst analyze scan.nessus --min-severity medium
 
 # Informational findings are hidden by default; bring them back
@@ -114,9 +114,11 @@ hidden:
 
 - `--include-info` shows them again.
 - `--min-severity low|medium|high|critical` also hides findings the scanner rates below that level.
-- Only tier 4 findings can be hidden. Anything in KEV is kept whatever label the scanner gave it, and so
-  is everything in tier 3: a high EPSS that the scanner also rates medium or worse, and a critical finding
-  without a CVE. A high EPSS on something the scanner rates low is tier 4 and is hidden like any other.
+- Findings in tiers 1-3 are never hidden by `--min-severity` or the default info filter: that is anything
+  in CISA KEV, anything with EPSS >= 10% and CVSS >= 4.0, and critical findings without a CVE. Filters only
+  affect tier 4. A high EPSS on something the scanner rates low is tier 4 and is hidden like any other.
+- In the JSON output, `summary.hidden_info` counts the informational findings hidden by default and
+  `summary.hidden_below_min_severity` counts those hidden by `--min-severity`.
 - With `--min-severity`, informational findings are hidden even if `--include-info` is given.
 
 ### Example

@@ -150,7 +150,7 @@ def test_summary_notes_report_hidden_findings():
     summary = Summary(200, 150, 4, 10, hidden_info=142, hidden_below_min=7, min_severity="high")
     assert summary.notes() == [
         "142 informational findings hidden (use --include-info)",
-        "7 findings below --min-severity high hidden (KEV and high-EPSS findings are never hidden)",
+        "7 findings below --min-severity high hidden. Tier 1-3 findings are never hidden.",
     ]
 
 

@@ -520,6 +520,17 @@ def test_table_summary_lists_hidden_findings(cache_dir):
     assert "3 informational findings hidden (use --include-info)" in result.stdout
 
 
+def test_table_summary_lists_findings_hidden_by_min_severity(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS, "--min-severity", "high"], env=WIDE)
+    assert "2 findings below --min-severity high hidden" in result.stdout
+
+
+def test_json_summary_counts_hidden_findings(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "json", "--min-severity", "high"])
+    summary = json.loads(result.stdout)["summary"]
+    assert (summary["hidden_info"], summary["hidden_below_min_severity"]) == (3, 2)
+
+
 def test_invalid_min_severity_is_rejected(cache_dir):
     result = runner.invoke(app, ["analyze", NESSUS, "--min-severity", "info"])
     assert result.exit_code == 2

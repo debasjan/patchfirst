@@ -543,6 +543,23 @@ def test_kev_is_never_filtered_whatever_the_scanner_label():
     assert (result.hidden_info, result.hidden_below_min) == (0, 0)
 
 
+@pytest.mark.parametrize("min_severity", [None, "high", "critical"])
+def test_kev_with_an_info_label_stays_visible_at_every_setting(min_severity):
+    findings = [_finding(["CVE-2020-0001"], host="kev-info", severity="info", cvss=None)]
+    result = _filter(findings, kev=_kev(_kev_entry("CVE-2020-0001")), min_severity=min_severity)
+    assert _hosts(result) == {"kev-info"}
+    assert (result.hidden_info, result.hidden_below_min) == (0, 0)
+
+
+@pytest.mark.parametrize("min_severity", [None, "high", "critical"])
+def test_high_epss_with_cvss_4_and_an_info_label_stays_visible(min_severity):
+    # EPSS >= 0.10 and CVSS >= 4.0 is tier 3, so the scanner's "info" label cannot hide it.
+    findings = [_finding(["CVE-2020-0002"], host="epss-info", severity="info", cvss=4.0)]
+    result = _filter(findings, epss=_epss(CVE_2020_0002=0.10), min_severity=min_severity)
+    assert _hosts(result) == {"epss-info"}
+    assert (result.hidden_info, result.hidden_below_min) == (0, 0)
+
+
 def test_high_epss_is_never_filtered_but_low_epss_is():
     # A high EPSS the scanner agrees on (CVSS >= 4.0) stays whatever --min-severity says.
     findings = [

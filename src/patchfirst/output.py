@@ -78,7 +78,7 @@ class Summary:
             n = self.hidden_below_min
             notes.append(
                 f"{n:,} finding{'s' if n != 1 else ''} below --min-severity "
-                f"{self.min_severity} hidden (KEV and high-EPSS findings are never hidden)"
+                f"{self.min_severity} hidden. Tier 1-3 findings are never hidden."
             )
         return notes
 

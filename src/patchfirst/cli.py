@@ -100,8 +100,8 @@ def analyze(
         MinSeverity | None,
         typer.Option(
             "--min-severity",
-            help="Hide findings the scanner rates below this level. Findings in CISA KEV or "
-            "with a high EPSS score are never hidden.",
+            help="Hide findings the scanner rates below this level. "
+            "Tier 1-3 findings are never hidden.",
         ),
     ] = None,
     fmt: Annotated[
