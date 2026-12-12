@@ -34,15 +34,34 @@ and sorts inside each group by EPSS, CVSS and exposure. CVSS is still shown and 
 
 ## Install
 
-Requires Python 3.12 or newer. Not published on PyPI yet, so install from a checkout:
+Requires Python 3.12 or newer and `git`. Not published on PyPI yet, so install from a checkout.
+
+**Windows (PowerShell):**
 
 ```powershell
 git clone https://github.com/debasjan/patchfirst.git
 cd patchfirst
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1        # Linux/macOS: source .venv/bin/activate
+.\.venv\Scripts\Activate.ps1
 pip install -e .
 ```
+
+If PowerShell refuses to run `Activate.ps1` ("running scripts is disabled on this system"), either allow
+scripts for the current window only with `Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned`,
+or skip activation and call the tool directly: `.\.venv\Scripts\patchfirst.exe --help`.
+
+**Linux / macOS:** the command is usually `python3`, not `python`:
+
+```bash
+git clone https://github.com/debasjan/patchfirst.git
+cd patchfirst
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+```
+
+**With pipx** (installs the `patchfirst` command in its own environment, no activation needed), from the
+checkout: `pipx install .`
 
 For development (tests and linting): `pip install -e ".[dev]"`.
 
@@ -74,6 +93,12 @@ patchfirst analyze scan.nessus --top 100000 --format csv --output ranked.csv
 
 # Machine-readable; data goes to stdout, warnings to stderr, so piping is safe
 patchfirst analyze scan.nessus --format json | jq '.results[0]'
+```
+
+`jq` is not installed by default on Windows. In PowerShell the same thing needs no extra tool:
+
+```powershell
+(patchfirst analyze scan.nessus --format json | ConvertFrom-Json).results[0]
 ```
 
 **The first run needs internet.** Feeds (about 5 MB: EPSS and CISA KEV) are downloaded on first use and
