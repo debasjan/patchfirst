@@ -5,11 +5,12 @@ report/report/results/result (the exact nesting does not matter: every <result> 
 """
 
 import re
+from datetime import date
 from pathlib import Path
 from xml.etree.ElementTree import Element
 
-from patchfirst.models import Finding, ScanParseError
-from patchfirst.parsers.common import clean_cves, stream_xml, to_score
+from patchfirst.models import Finding, ScanParseError, ScanReport
+from patchfirst.parsers.common import clean_cves, parse_scan_date, stream_xml, to_score
 
 ROOT_TAGS = frozenset({"get_reports_response", "report"})
 
@@ -26,12 +27,20 @@ _THREAT = {
 
 
 def parse_openvas(path: Path) -> list[Finding]:
-    """Parse an OpenVAS/Greenbone XML report into findings.
+    """Parse an OpenVAS/Greenbone XML report into findings (see parse_openvas_report)."""
+    return parse_openvas_report(path).findings
 
-    Raises ScanParseError for malformed or unsafe XML or a wrong root element.
-    Results without a host or an NVT oid are skipped.
+
+def parse_openvas_report(path: Path) -> ScanReport:
+    """Parse an OpenVAS/Greenbone XML report into findings plus the scan date.
+
+    The scan date is <scan_end>; when that is missing or empty (a scan still running) the
+    report's <timestamp> is used. Raises ScanParseError for malformed or unsafe XML or a wrong
+    root element. Results without a host or an NVT oid are skipped.
     """
     findings: list[Finding] = []
+    scan_end: date | None = None
+    timestamp: date | None = None
     first = True
     for event, elem in stream_xml(path):
         if event == "start":
@@ -44,7 +53,18 @@ def parse_openvas(path: Path) -> list[Finding]:
             if finding is not None:
                 findings.append(finding)
             elem.clear()
-    return findings
+        elif elem.tag == "scan_end":
+            scan_end = _oldest(scan_end, parse_scan_date(elem.text))
+        elif elem.tag == "timestamp":
+            timestamp = _oldest(timestamp, parse_scan_date(elem.text))
+    return ScanReport(findings, scan_end or timestamp)
+
+
+def _oldest(current: date | None, new: date | None) -> date | None:
+    # A file with several reports is dated by its oldest one, the conservative choice.
+    if new is None:
+        return current
+    return new if current is None or new < current else current
 
 
 def _parse_result(result: Element) -> Finding | None:

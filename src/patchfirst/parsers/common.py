@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterable, Iterator
+from datetime import date, datetime
 from pathlib import Path
 from xml.etree.ElementTree import Element
 
@@ -36,6 +37,48 @@ def clean_cves(values: Iterable[str | None]) -> list[str]:
         if _CVE_RE.match(cve) and cve not in cves:
             cves.append(cve)
     return cves
+
+
+_MONTHS = {
+    name: number
+    for number, name in enumerate(
+        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1
+    )
+}
+# "Wed Mar 23 15:07:52 2022" (strftime "%a %b %d %H:%M:%S %Y"; the day may be space-padded).
+_CTIME_RE = re.compile(r"^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+\d{1,2}:\d{2}:\d{2}\s+(\d{4})$")
+
+
+def parse_ctime_date(value: str | None) -> date | None:
+    """The date of a "Wed Mar 23 15:07:52 2022" stamp, or None if it does not look like one.
+
+    Parsed by hand instead of strptime: %a and %b follow the machine's locale, which would
+    break on a non-English system. The time of day and any zone are ignored.
+    """
+    match = _CTIME_RE.match((value or "").strip())
+    if match is None:
+        return None
+    month = _MONTHS.get(match.group(1).lower())
+    if month is None:
+        return None
+    try:
+        return date(int(match.group(3)), month, int(match.group(2)))
+    except ValueError:
+        return None
+
+
+def parse_scan_date(value: str | None) -> date | None:
+    """The calendar date of a scanner timestamp (ISO 8601 or ctime style), or None.
+
+    Only the date is kept, as written: a "Z" or "+02:00" suffix is not converted.
+    """
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text).date()
+    except ValueError:
+        return parse_ctime_date(text)
 
 
 def to_int(value: str | None) -> int:

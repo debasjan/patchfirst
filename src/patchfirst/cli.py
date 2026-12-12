@@ -1,6 +1,7 @@
 """Command-line interface."""
 
 import sys
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, NoReturn
@@ -17,8 +18,9 @@ from patchfirst.feeds import kev as kev_feed
 from patchfirst.feeds.cache import cached_file, default_cache_dir
 from patchfirst.feeds.epss import EpssScores, load_epss
 from patchfirst.feeds.kev import KevCatalog, load_kev
+from patchfirst.freshness import Freshness, assess, to_date
 from patchfirst.models import FeedError, ScanParseError
-from patchfirst.parsers import parse_scan
+from patchfirst.parsers import parse_scan_report
 from patchfirst.scoring import filter_by_severity, rank_findings
 
 app = typer.Typer(
@@ -117,11 +119,12 @@ def analyze(
         _fail("--output must not be the scan file itself.")
 
     try:
-        findings = parse_scan(scanfile)
+        report = parse_scan_report(scanfile)
     except ScanParseError as exc:
         _fail(f"{scanfile.name}: {exc}")
     except OSError as exc:
         _fail(f"Cannot read {scanfile}: {exc}")
+    findings = report.findings
     if not findings:
         _fail(f"No findings found in {scanfile.name}.", code=0)
 
@@ -145,22 +148,31 @@ def analyze(
         hidden_info=filtered.hidden_info,
         hidden_below_min=filtered.hidden_below_min,
         min_severity=min_severity.value if min_severity else None,
+        warnings=output.report_warnings(findings),
     )
+    now = _now()
+    freshness = assess(report.scan_date, to_date(epss.score_date), to_date(kev.date_released), now)
 
     for warning in (kev.warning, epss.warning):
         if warning:
             err_console.print(Text(f"Warning: {warning}", style="yellow"))
     _warn_unmatched_exposed(exposed_hosts, findings)
-    if fmt is not OutputFormat.table:  # the table prints its own notes under the summary line
+    if fmt is not OutputFormat.table:
+        # The table prints its own notes and warnings; CSV and JSON keep stdout clean, so the
+        # same messages go to stderr.
         for note in summary.notes():
             err_console.print(Text(f"Note: {note}."))
+        for text in summary.warnings:
+            err_console.print(Text(f"Warning: {text}", style="yellow"))
+        for w in freshness.warnings:
+            err_console.print(Text(f"Warning: {w.text}", style=output.LEVEL_STYLE[w.level]))
 
     if fmt is OutputFormat.csv:
         _emit(output.to_csv(shown), out)
     elif fmt is OutputFormat.json:
-        _emit(output.to_json(shown, summary, kev, epss), out)
+        _emit(output.to_json(shown, summary, kev, epss, now, freshness), out)
     else:
-        _emit_table(shown, summary, kev, epss, out)
+        _emit_table(shown, summary, kev, epss, out, freshness)
 
 
 @app.command()
@@ -295,19 +307,30 @@ def _emit(text: str, out: Path | None) -> None:
 
 
 def _emit_table(
-    shown: list, summary: output.Summary, kev: KevCatalog, epss: EpssScores, out: Path | None
+    shown: list,
+    summary: output.Summary,
+    kev: KevCatalog,
+    epss: EpssScores,
+    out: Path | None,
+    freshness: Freshness,
 ) -> None:
     header = [
         Text(summary.line(), style="bold"),
         *(Text(note, style="yellow") for note in summary.notes()),
     ]
     table = output.render_table(shown)
-    footer = Text(output.data_line(kev, epss), style="dim")  # credits the sources, under the table
+    # Under the table: warnings about the report, how old the data is, then the source credit.
+    footer = [
+        *(Text(text, style="yellow") for text in summary.warnings),
+        *output.freshness_text(freshness),
+        Text(output.data_line(kev, epss), style="dim"),
+    ]
     if out is None:
         for line in header:
             console.print(line)
         console.print(table)
-        console.print(footer)
+        for line in footer:
+            console.print(line)
         return
     file_console = Console(
         width=160, color_system=None, force_terminal=False, record=True, file=_Null()
@@ -315,8 +338,14 @@ def _emit_table(
     for line in header:
         file_console.print(line)
     file_console.print(table)
-    file_console.print(footer)
+    for line in footer:
+        file_console.print(line)
     _write_file(out, file_console.export_text())
+
+
+def _now() -> datetime:
+    """The current time; tests replace this to pin the date."""
+    return datetime.now(UTC)
 
 
 def _write_file(path: Path, text: str) -> None:

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from patchfirst import __version__
+from patchfirst import __version__, cli
 from patchfirst.cli import app
 from patchfirst.feeds import cache
 from patchfirst.feeds.epss import EPSS_URL
@@ -26,6 +26,13 @@ DATA_LINE = (
 )
 
 runner = CliRunner()
+NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def fixed_now(monkeypatch):
+    """Pin "today" so freshness output does not depend on when the tests run."""
+    monkeypatch.setattr(cli, "_now", lambda: NOW)
 
 
 @pytest.fixture
@@ -100,6 +107,7 @@ def test_analyze_json(cache_dir):
     data = json.loads(result.stdout)
     assert len(data["results"]) == 3
     sources = data["summary"].pop("sources")
+    freshness = data["summary"].pop("freshness")
     assert data["summary"] == {
         "raw_findings": 13,
         "unique_findings": 11,
@@ -107,7 +115,12 @@ def test_analyze_json(cache_dir):
         "shown": 3,
         "hidden_info": 3,
         "hidden_below_min_severity": 0,
+        "warnings": [],
     }
+    # sample.nessus carries no HOST_END, so the scan date is unknown; "now" is NOW (2026-12-10).
+    assert freshness["scan_date"] is None
+    assert (freshness["epss_date"], freshness["kev_date"]) == ("2026-12-09", "2026-12-01")
+    assert len(freshness["warnings"]) == 1 and "KEV data is 9 days old" in freshness["warnings"][0]
     assert sources == [
         {
             "name": "CISA KEV",
@@ -142,6 +155,116 @@ def test_analyze_table_has_summary_freshness_and_reason(cache_dir):
     assert "CVE-2021-44228" in result.stdout
     assert "In CISA KEV since 2021-12-10" in result.stdout
     assert "192.0.2.10:8080" in result.stdout
+
+
+# --- analyze: freshness and no-CVE warning -----------------------------------------------------
+
+NO_CVE = (
+    "No CVE references found in this report. EPSS/KEV prioritization is not possible; "
+    "results are ordered by scanner severity only."
+)
+
+
+def _nessus_scan(tmp_path, host_end: str | None, cves: tuple[str, ...] = ("CVE-2021-44228",)):
+    """A two-finding .nessus file (critical, then low) with an optional HOST_END and CVEs."""
+    tag = f'<tag name="HOST_END">{host_end}</tag>' if host_end else ""
+    cve_xml = "".join(f"<cve>{c}</cve>" for c in cves)
+    path = tmp_path / "scan.nessus"
+    path.write_text(
+        '<NessusClientData_v2><Report name="t"><ReportHost name="192.0.2.50">'
+        f"<HostProperties>{tag}</HostProperties>"
+        '<ReportItem port="22" protocol="tcp" severity="1" pluginID="2" pluginName="Low thing"/>'
+        '<ReportItem port="80" protocol="tcp" severity="4" pluginID="1" pluginName="Big thing">'
+        f"{cve_xml}</ReportItem></ReportHost></Report></NessusClientData_v2>",
+        encoding="utf-8",
+    )
+    return str(path)
+
+
+def test_table_shows_scan_epss_and_kev_age_under_the_table(cache_dir, tmp_path):
+    scan = _nessus_scan(tmp_path, "Fri Dec  4 10:00:00 2026")  # 6 days before NOW
+    result = runner.invoke(app, ["analyze", scan], env=WIDE)
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.rstrip("\n").splitlines()
+    assert lines[-1] == DATA_LINE
+    assert lines[-5:-2] == [
+        "Scan: 2026-12-04 (6 days ago)",
+        "EPSS: 2026-12-09 (1 day ago)",
+        "KEV:  2026-12-01 (9 days ago)",
+    ]
+    assert lines[-2].startswith("KEV data is 9 days old (2026-12-01)")  # feeds are > 2 days old
+
+
+def test_old_scan_is_flagged_for_rescan_and_stale_feeds_also_when_offline(cache_dir, tmp_path):
+    scan = _nessus_scan(tmp_path, "Sat Oct 31 10:00:00 2026")  # 40 days before NOW
+    result = runner.invoke(app, ["analyze", scan, "--offline"], env=WIDE)
+    assert result.exit_code == 0, result.output
+    assert "Scan is 40 days old (2026-10-31): rescan recommended." in result.stdout
+    assert "KEV data is 9 days old" in result.stdout
+
+
+def test_unknown_scan_date_is_shown_and_does_not_fail(cache_dir, tmp_path):
+    result = runner.invoke(app, ["analyze", _nessus_scan(tmp_path, None)], env=WIDE)
+    assert result.exit_code == 0, result.output
+    assert "Scan: unknown" in result.stdout
+
+
+def test_json_freshness_block(cache_dir, tmp_path):
+    scan = _nessus_scan(tmp_path, "Sat Oct 31 10:00:00 2026")
+    result = runner.invoke(app, ["analyze", scan, "--format", "json"])
+    assert result.exit_code == 0, result.output
+    freshness = json.loads(result.stdout)["summary"]["freshness"]
+    assert freshness["scan_date"] == "2026-10-31"
+    assert (freshness["epss_date"], freshness["kev_date"]) == ("2026-12-09", "2026-12-01")
+    assert freshness["warnings"][0].startswith("Scan is 40 days old")
+    assert "rescan recommended" in freshness["warnings"][0]
+    assert any(w.startswith("KEV data is 9 days old") for w in freshness["warnings"])
+    assert "Warning: Scan is 40 days old" in " ".join(result.stderr.split())  # stdout stays JSON
+
+
+def test_csv_has_no_freshness_columns_and_stays_clean(cache_dir, tmp_path):
+    scan = _nessus_scan(tmp_path, "Sat Oct 31 10:00:00 2026")
+    result = runner.invoke(app, ["analyze", scan, "--format", "csv"])
+    assert result.exit_code == 0, result.output
+    assert "freshness" not in result.stdout.splitlines()[0]
+    assert "rescan recommended" not in result.stdout
+    assert "rescan recommended" in " ".join(result.stderr.split())
+
+
+def test_report_without_any_cve_gets_a_warning_but_the_same_ranking(cache_dir, tmp_path):
+    scan = _nessus_scan(tmp_path, "Sat Dec  5 10:00:00 2026", cves=())
+    table = runner.invoke(app, ["analyze", scan], env=WIDE)
+    assert table.exit_code == 0, table.output
+    lines = table.stdout.rstrip("\n").splitlines()
+    warning_at = lines.index(NO_CVE)
+    assert "Low thing" in "\n".join(lines[:warning_at])  # under the table, not above it
+    assert lines[warning_at + 1].startswith("Scan:")  # and before the freshness lines
+
+    rows = _csv_rows(runner.invoke(app, ["analyze", scan, "--format", "csv"]).stdout)
+    assert [r["scanner_severity"] for r in rows] == ["critical", "low"]
+    assert {r["cve"] for r in rows} == {""}
+    # Tiers as before: a no-CVE finding the scanner rates critical is tier 3, the rest tier 4.
+    assert [r["tier"] for r in rows] == ["3", "4"]
+
+    data = json.loads(runner.invoke(app, ["analyze", scan, "--format", "json"]).stdout)
+    assert data["summary"]["warnings"] == [NO_CVE]
+    assert NO_CVE not in data["summary"]["freshness"]["warnings"]  # that list is about dates
+
+
+def test_no_cve_warning_goes_to_stderr_for_csv_and_json(cache_dir, tmp_path):
+    scan = _nessus_scan(tmp_path, None, cves=())
+    for fmt in ("csv", "json"):
+        result = runner.invoke(app, ["analyze", scan, "--format", fmt])
+        assert f"Warning: {NO_CVE}" in " ".join(result.stderr.split())  # stderr wraps lines
+        if fmt == "csv":
+            assert NO_CVE not in result.stdout  # JSON carries it in summary.warnings instead
+
+
+def test_report_with_a_cve_has_no_such_warning(cache_dir, tmp_path):
+    scan = _nessus_scan(tmp_path, None)
+    result = runner.invoke(app, ["analyze", scan], env=WIDE)
+    assert NO_CVE not in result.stdout
+    assert NO_CVE not in runner.invoke(app, ["analyze", scan, "--format", "json"]).stderr
 
 
 def test_analyze_openvas_file(cache_dir):

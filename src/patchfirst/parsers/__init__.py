@@ -3,14 +3,20 @@
 from contextlib import closing
 from pathlib import Path
 
-from patchfirst.models import Finding, ScanParseError, Source
+from patchfirst.models import Finding, ScanParseError, ScanReport, Source
 from patchfirst.parsers.common import stream_xml
 from patchfirst.parsers.nessus import ROOT_TAG as NESSUS_ROOT
-from patchfirst.parsers.nessus import parse_nessus
+from patchfirst.parsers.nessus import parse_nessus, parse_nessus_report
 from patchfirst.parsers.openvas import ROOT_TAGS as OPENVAS_ROOTS
-from patchfirst.parsers.openvas import parse_openvas
+from patchfirst.parsers.openvas import parse_openvas, parse_openvas_report
 
-__all__ = ["detect_format", "parse_nessus", "parse_openvas", "parse_scan"]
+__all__ = [
+    "detect_format",
+    "parse_nessus",
+    "parse_openvas",
+    "parse_scan",
+    "parse_scan_report",
+]
 
 
 def detect_format(path: Path) -> Source:
@@ -30,8 +36,13 @@ def detect_format(path: Path) -> Source:
     raise ScanParseError("Empty file.")
 
 
-def parse_scan(path: Path) -> list[Finding]:
-    """Detect the format of a scan file and parse it."""
+def parse_scan_report(path: Path) -> ScanReport:
+    """Detect the format of a scan file and parse it: findings and the scan date."""
     if detect_format(path) == "nessus":
-        return parse_nessus(path)
-    return parse_openvas(path)
+        return parse_nessus_report(path)
+    return parse_openvas_report(path)
+
+
+def parse_scan(path: Path) -> list[Finding]:
+    """Detect the format of a scan file and parse it into findings."""
+    return parse_scan_report(path).findings

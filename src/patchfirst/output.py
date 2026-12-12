@@ -10,7 +10,7 @@ import io
 import json
 import unicodedata
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from rich import box
 from rich.table import Table
@@ -18,7 +18,8 @@ from rich.text import Text
 
 from patchfirst.feeds.epss import EPSS_URL, EpssScores
 from patchfirst.feeds.kev import KEV_URL, KevCatalog
-from patchfirst.models import Enriched
+from patchfirst.freshness import Freshness, FreshnessLine, assess, to_date
+from patchfirst.models import Enriched, Finding
 
 CSV_COLUMNS = (
     "rank",
@@ -55,6 +56,7 @@ class Summary:
     hidden_info: int = 0
     hidden_below_min: int = 0
     min_severity: str | None = None
+    warnings: tuple[str, ...] = ()  # about the report as a whole; they never change the ranking
 
     def line(self) -> str:
         parts = [f"{self.raw_findings:,} findings"]
@@ -88,6 +90,7 @@ def summarize(
     hidden_info: int = 0,
     hidden_below_min: int = 0,
     min_severity: str | None = None,
+    warnings: tuple[str, ...] = (),
 ) -> Summary:
     """`results` are the findings that passed the filters; hidden ones are only counted."""
     return Summary(
@@ -98,7 +101,21 @@ def summarize(
         hidden_info=hidden_info,
         hidden_below_min=hidden_below_min,
         min_severity=min_severity,
+        warnings=warnings,
     )
+
+
+NO_CVE_WARNING = (
+    "No CVE references found in this report. EPSS/KEV prioritization is not possible; "
+    "results are ordered by scanner severity only."
+)
+
+
+def report_warnings(findings: list[Finding]) -> tuple[str, ...]:
+    """Warnings about the scan file as a whole. Tiers and sorting are not affected by them."""
+    if findings and not any(f.cves for f in findings):
+        return (NO_CVE_WARNING,)
+    return ()
 
 
 # Where each source is credited. The page URLs are the human-readable ones; feed_url is the file
@@ -187,6 +204,20 @@ def render_table(results: list[Enriched]) -> Table:
     return table
 
 
+LEVEL_STYLE = {None: "dim", "warning": "yellow", "critical": "bold red"}
+
+
+def freshness_text(freshness: Freshness) -> list[Text]:
+    """The three Scan / EPSS / KEV lines, then one line per warning, coloured by severity."""
+    lines = [_freshness_line(line) for line in freshness.lines]
+    lines += [Text(w.text, style=LEVEL_STYLE[w.level]) for w in freshness.warnings]
+    return lines
+
+
+def _freshness_line(line: FreshnessLine) -> Text:
+    return Text(f"{line.label + ':':<6}{line.text}", style=LEVEL_STYLE[line.level])
+
+
 def _cve_label(item: Enriched) -> str:
     if item.cve is None:
         return "no CVE"
@@ -246,9 +277,13 @@ def to_json(
     kev: KevCatalog,
     epss: EpssScores,
     now: datetime | None = None,
+    freshness: Freshness | None = None,
 ) -> str:
+    now = now or datetime.now(UTC)
+    if freshness is None:  # no scan date known: the feed dates are still reported
+        freshness = assess(None, to_date(epss.score_date), to_date(kev.date_released), now)
     document = {
-        "generated_at": _iso(now or datetime.now(UTC)),
+        "generated_at": _iso(now),
         "summary": {
             "raw_findings": summary.raw_findings,
             "unique_findings": summary.unique_findings,
@@ -256,6 +291,13 @@ def to_json(
             "shown": summary.shown,
             "hidden_info": summary.hidden_info,
             "hidden_below_min_severity": summary.hidden_below_min,
+            "warnings": list(summary.warnings),
+            "freshness": {
+                "scan_date": _iso_day(freshness.scan_date),
+                "epss_date": _iso_day(freshness.epss_date),
+                "kev_date": _iso_day(freshness.kev_date),
+                "warnings": [w.text for w in freshness.warnings],
+            },
             "sources": sources(kev, epss),
         },
         "feeds": feed_metadata(kev, epss),
@@ -306,6 +348,10 @@ def _csv_cell(column: str, value: object) -> str:
 def clean(text: str) -> str:
     """Replace control characters (incl. terminal escape sequences) with spaces."""
     return "".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in text)
+
+
+def _iso_day(value: date | None) -> str | None:
+    return value.isoformat() if value else None
 
 
 def _iso_date(value: datetime | None) -> str | None:

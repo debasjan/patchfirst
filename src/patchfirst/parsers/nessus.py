@@ -4,11 +4,12 @@ The file is streamed host by host to keep memory flat on big exports. See
 parsers.common.stream_xml for how untrusted XML is handled.
 """
 
+from datetime import date
 from pathlib import Path
 from xml.etree.ElementTree import Element
 
-from patchfirst.models import Finding, ScanParseError
-from patchfirst.parsers.common import clean_cves, stream_xml, to_int, to_score
+from patchfirst.models import Finding, ScanParseError, ScanReport
+from patchfirst.parsers.common import clean_cves, parse_ctime_date, stream_xml, to_int, to_score
 
 ROOT_TAG = "NessusClientData_v2"
 
@@ -17,12 +18,18 @@ _SEVERITY = {"0": "info", "1": "low", "2": "medium", "3": "high", "4": "critical
 
 
 def parse_nessus(path: Path) -> list[Finding]:
-    """Parse a .nessus file into findings.
+    """Parse a .nessus file into findings (see parse_nessus_report for the scan date)."""
+    return parse_nessus_report(path).findings
+
+
+def parse_nessus_report(path: Path) -> ScanReport:
+    """Parse a .nessus file into findings plus the scan date.
 
     Raises ScanParseError for malformed or unsafe XML or a wrong root element.
     Individual items without a host name or pluginID are skipped.
     """
     findings: list[Finding] = []
+    scan_date: date | None = None
     first = True
     for event, elem in stream_xml(path):
         if event == "start":
@@ -32,8 +39,20 @@ def parse_nessus(path: Path) -> list[Finding]:
                     raise ScanParseError(f"Not a Nessus v2 report (root element <{elem.tag}>).")
         elif elem.tag == "ReportHost":
             findings.extend(_parse_host(elem))
+            # Hosts are scanned at different times; the oldest finish is the honest "as of" date.
+            host_end = _host_end(elem)
+            if host_end is not None and (scan_date is None or host_end < scan_date):
+                scan_date = host_end
             elem.clear()  # free the host subtree
-    return findings
+    return ScanReport(findings, scan_date)
+
+
+def _host_end(host: Element) -> date | None:
+    """HOST_END of a host: a naive local-time stamp such as "Wed Mar 23 15:07:52 2022"."""
+    for tag in host.iterfind("HostProperties/tag"):
+        if tag.get("name") == "HOST_END":
+            return parse_ctime_date(tag.text)
+    return None
 
 
 def _parse_host(host: Element) -> list[Finding]:

@@ -45,6 +45,16 @@ class Finding:
 
 
 @dataclass(frozen=True, slots=True)
+class ScanReport:
+    """A parsed scan file: its findings and when the scan finished (None if the file omits it)."""
+
+    findings: list[Finding]
+    # A calendar date only, exactly as the scanner wrote it: no time zone is guessed (Nessus
+    # writes local time without a zone), so it can be off by a day against UTC.
+    scan_date: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Enriched:
     """A (possibly merged) finding plus threat intelligence and its priority."""
 
