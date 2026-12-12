@@ -548,6 +548,20 @@ def test_min_severity_never_hides_kev_even_with_an_info_label(cache_dir, tmp_pat
     assert "1 informational finding hidden" in result.stderr
 
 
+def test_host_addresses_are_never_broken_on_an_80_column_terminal(cache_dir):
+    result = runner.invoke(app, ["analyze", NESSUS, "--top", "10"], env={"COLUMNS": "80"})
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert max(len(line) for line in lines) <= 80
+    # Every host:port part appears whole on one line; only the spaces between parts may wrap.
+    for part in ("192.0.2.10:8080", "192.0.2.20:3389,", "3389/udp", "192.0.2.30:80"):
+        assert any(part in line for line in lines), part
+    # The columns before Why are all still there.
+    header = next(line for line in lines if line.lstrip().startswith("#"))
+    for column in ("CVE", "Title", "Host", "CVSS", "EPSS", "KEV"):
+        assert column in header
+
+
 def test_table_summary_lists_hidden_findings(cache_dir):
     result = runner.invoke(app, ["analyze", NESSUS], env=WIDE)
     assert "3 informational findings hidden (use --include-info)" in result.stdout

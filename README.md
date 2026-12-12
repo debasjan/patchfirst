@@ -82,6 +82,10 @@ mixes into CSV or JSON on stdout. `--offline` uses only the cache and warns if i
 is stale. If a refresh fails, PatchFirst falls back to the cached copy and says so. `patchfirst update`,
 by contrast, exits with an error when the refresh fails.
 
+**Terminal width.** The table is laid out for about 120 columns. On a narrower terminal the *Title* and
+*Why* columns shrink and wrap first; the *Host* column never breaks an address in the middle. At 80 columns
+*Why* gets very narrow, so widen the window or use `--format csv` / `--format json` to read the full text.
+
 ### Marking internet-facing hosts (`--exposed`)
 
 The file has one entry per line; `#` starts a comment. An entry can be a host name or FQDN, a single IP

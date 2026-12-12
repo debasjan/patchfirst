@@ -178,16 +178,20 @@ def feed_metadata(kev: KevCatalog, epss: EpssScores) -> dict:
 
 def render_table(results: list[Enriched]) -> Table:
     # SIMPLE_HEAD has no vertical rules, so the table fits a 120-column terminal.
-    table = Table(box=box.SIMPLE_HEAD, header_style="bold", pad_edge=False)
+    table = Table(box=box.SIMPLE_HEAD, header_style="bold", pad_edge=False, collapse_padding=True)
     table.add_column("#", justify="right", no_wrap=True)
     table.add_column("Tier", justify="right", no_wrap=True)
     table.add_column("CVE", no_wrap=True)
-    table.add_column("Title", overflow="fold", min_width=16)
-    table.add_column("Host", overflow="fold", max_width=18)
+    table.add_column("Title", overflow="fold", min_width=10)
+    # Host may wrap between its parts ("10.0.0.1:80," / "443/udp") but a part is never broken in the
+    # middle: the column is at least as wide as its longest part. Title and Why give way instead.
+    host_labels = [clean(_host_label(item)) for item in results]
+    longest_part = max((len(part) for label in host_labels for part in label.split()), default=4)
+    table.add_column("Host", min_width=max(4, longest_part), overflow="ellipsis")
     table.add_column("CVSS", justify="right", no_wrap=True)
     table.add_column("EPSS", justify="right", no_wrap=True)
     table.add_column("KEV", no_wrap=True)
-    table.add_column("Why", overflow="fold", min_width=20)
+    table.add_column("Why", overflow="fold", min_width=8)
     for rank, item in enumerate(results, start=1):
         f = item.finding
         table.add_row(
@@ -195,7 +199,7 @@ def render_table(results: list[Enriched]) -> Table:
             Text(str(item.tier), style="bold red" if item.tier <= 2 else ""),
             Text(_cve_label(item)),
             Text(clean(f.title)),
-            Text(clean(_host_label(item))),
+            Text(host_labels[rank - 1]),
             Text("-" if f.cvss is None else f"{f.cvss:.1f}"),
             Text("-" if item.epss is None else _percent(item.epss)),
             Text(_kev_label(item), style="bold red" if item.in_kev else ""),
