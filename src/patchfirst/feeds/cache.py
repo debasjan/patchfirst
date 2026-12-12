@@ -35,7 +35,14 @@ class CachedFile:
         return now - self.fetched_at < CACHE_TTL
 
 
+CACHE_DIR_ENV = "PATCHFIRST_CACHE_DIR"
+
+
 def default_cache_dir() -> Path:
+    """The cache directory: $PATCHFIRST_CACHE_DIR if set, otherwise the OS cache location."""
+    override = os.environ.get(CACHE_DIR_ENV, "").strip()
+    if override:
+        return Path(override).expanduser()
     # appauthor=False avoids a redundant "patchfirst/patchfirst" folder on Windows.
     return Path(platformdirs.user_cache_dir("patchfirst", appauthor=False))
 

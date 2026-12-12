@@ -107,6 +107,9 @@ mixes into CSV or JSON on stdout. `--offline` uses only the cache and warns if i
 is stale. If a refresh fails, PatchFirst falls back to the cached copy and says so. `patchfirst update`,
 by contrast, exits with an error when the refresh fails.
 
+The cache lives in your OS cache directory (`patchfirst info` shows where). Set the environment variable
+`PATCHFIRST_CACHE_DIR` to use another folder, for example on a server or in a container.
+
 **Terminal width.** The table is laid out for about 120 columns. On a narrower terminal the *Title* and
 *Why* columns shrink and wrap first; the *Host* column never breaks an address in the middle. At 80 columns
 *Why* gets very narrow, so widen the window or use `--format csv` / `--format json` to read the full text.
