@@ -71,6 +71,104 @@ def test_epss_threshold_is_inclusive_and_configurable():
     assert rank_findings(findings, _kev(), epss, thresholds=Thresholds(epss_tier3=0.5))[0].tier == 4
 
 
+# --- tier 3 needs the scanner's agreement (CVSS gate) -------------------------------------
+
+
+def _tier(finding, kev=None, epss=0.9, exposed=()):
+    scores = _epss(CVE_2020_0002=epss)
+    (r,) = rank_findings([finding], kev or _kev(), scores, exposed)
+    return r
+
+
+def test_high_epss_but_cvss_zero_is_tier_4_with_an_explanation():
+    r = _tier(_finding(["CVE-2020-0002"], cvss=0.0, severity="low"), epss=0.294)
+    assert r.tier == 4
+    assert r.reason == (
+        "Not in CISA KEV, EPSS 29%, but the scanner rates it low (often a generic CVE)."
+    )
+
+
+def test_the_held_back_reason_still_mentions_exposure_and_worst_cve():
+    finding = _finding(["CVE-2020-0002", "CVE-2020-0009"], cvss=1.0, host="h")
+    (r,) = rank_findings([finding], _kev(), _epss(CVE_2020_0002=0.5), ["h"])
+    assert r.tier == 4
+    assert "EPSS 50%, but the scanner rates it low (often a generic CVE)" in r.reason
+    assert "host marked internet-facing" in r.reason
+    assert r.reason.endswith("Worst of 2 CVEs (CVE-2020-0002).")
+
+
+def test_cvss_gate_is_inclusive_at_4_0():
+    assert _tier(_finding(["CVE-2020-0002"], cvss=4.0, severity="low")).tier == 3
+    assert _tier(_finding(["CVE-2020-0002"], cvss=3.9, severity="medium")).tier == 4
+
+
+def test_cvss_decides_when_present_even_if_the_label_disagrees():
+    # The numeric score wins over the label in both directions.
+    assert _tier(_finding(["CVE-2020-0002"], cvss=2.0, severity="critical")).tier == 4
+    assert _tier(_finding(["CVE-2020-0002"], cvss=6.0, severity="low")).tier == 3
+
+
+@pytest.mark.parametrize(
+    ("severity", "tier"),
+    [("info", 4), ("low", 4), ("medium", 3), ("high", 3), ("critical", 3)],
+)
+def test_without_a_cvss_score_the_scanner_severity_decides(severity, tier):
+    assert _tier(_finding(["CVE-2020-0002"], cvss=None, severity=severity)).tier == tier
+
+
+def test_kev_ignores_the_gate_and_the_severity():
+    kev = _kev(_kev_entry("CVE-2020-0002"))
+    low = _finding(["CVE-2020-0002"], cvss=0.0, severity="low", host="h")
+    assert _tier(low, kev=kev).tier == 2
+    assert _tier(low, kev=kev, exposed=["h"]).tier == 1
+    assert "In CISA KEV" in _tier(low, kev=kev).reason
+
+
+def test_epss_below_the_threshold_keeps_the_old_reason_regardless_of_the_gate():
+    r = _tier(_finding(["CVE-2020-0002"], cvss=1.0), epss=0.004)
+    assert r.tier == 4
+    assert r.reason == "Not in CISA KEV, EPSS 0.4% (below the 10% threshold)."
+
+
+def test_merged_findings_use_the_highest_cvss():
+    findings = [
+        _finding(["CVE-2020-0002"], cvss=0.0, severity="low", sid="a"),
+        _finding(["CVE-2020-0002"], cvss=7.5, severity="high", sid="b"),
+    ]
+    (r,) = rank_findings(findings, _kev(), _epss(CVE_2020_0002=0.5))
+    assert r.tier == 3
+
+
+def test_cvss_gate_is_configurable():
+    finding = _finding(["CVE-2020-0002"], cvss=2.0)
+    strict = Thresholds(min_cvss_tier3=7.0)
+    loose = Thresholds(min_cvss_tier3=0.0)
+    scores = _epss(CVE_2020_0002=0.5)
+    assert (
+        rank_findings([_finding(["CVE-2020-0002"], cvss=5.0)], _kev(), scores, (), strict)[0].tier
+        == 4
+    )
+    assert rank_findings([finding], _kev(), scores, (), loose)[0].tier == 3
+    no_score = _finding(["CVE-2020-0002"], cvss=None, severity="low")
+    relaxed = Thresholds(no_cvss_tier3_severity="low")
+    assert rank_findings([no_score], _kev(), scores, (), relaxed)[0].tier == 3
+
+
+def test_critical_without_cve_is_still_tier_3_and_unaffected_by_the_gate():
+    r = _tier(_finding([], cvss=0.0, severity="critical"))
+    assert (r.tier, r.cve) == (3, None)
+
+
+def test_a_held_back_finding_ranks_below_every_tier_3_finding():
+    findings = [
+        _finding(["CVE-2020-0002"], host="generic", cvss=0.0, severity="low"),
+        _finding(["CVE-2020-0003"], host="real", cvss=7.5, severity="high"),
+    ]
+    epss = _epss(CVE_2020_0002=0.99, CVE_2020_0003=0.15)
+    result = rank_findings(findings, _kev(), epss)
+    assert [(r.finding.host, r.tier) for r in result] == [("real", 3), ("generic", 4)]
+
+
 def test_exposure_does_not_promote_non_kev():
     (r,) = rank_findings(
         [_finding(["CVE-2020-0003"])], _kev(), _epss(CVE_2020_0003=0.01), ["10.0.0.1"]
@@ -136,7 +234,7 @@ def test_critical_finding_without_cve_is_tier_3():
 def test_critical_without_cve_ranks_after_cves_above_the_epss_threshold():
     findings = [
         _finding([], host="crit", severity="critical", cvss=10.0),
-        _finding(["CVE-2020-0002"], host="epss", cvss=1.0),
+        _finding(["CVE-2020-0002"], host="epss", cvss=5.0),
     ]
     result = rank_findings(findings, _kev(), _epss(CVE_2020_0002=0.10))
     assert [(r.finding.host, r.tier) for r in result] == [("epss", 3), ("crit", 3)]
@@ -446,14 +544,25 @@ def test_kev_is_never_filtered_whatever_the_scanner_label():
 
 
 def test_high_epss_is_never_filtered_but_low_epss_is():
+    # A high EPSS the scanner agrees on (CVSS >= 4.0) stays whatever --min-severity says.
     findings = [
-        _finding(["CVE-2020-0002"], host="epss", severity="low", cvss=2.0),
-        _finding(["CVE-2020-0003"], host="quiet", severity="low", cvss=2.0),
+        _finding(["CVE-2020-0002"], host="epss", severity="medium", cvss=5.0),
+        _finding(["CVE-2020-0003"], host="quiet", severity="medium", cvss=5.0),
     ]
     epss = _epss(CVE_2020_0002=0.50, CVE_2020_0003=0.001)
     result = _filter(findings, epss=epss, min_severity="critical")
     assert _hosts(result) == {"epss"}
     assert result.hidden_below_min == 1
+
+
+def test_high_epss_on_a_low_rated_finding_is_tier_4_and_can_be_hidden():
+    # A deliberate change: the scanner calling it low now outweighs EPSS, filters included.
+    findings = [_finding(["CVE-2020-0002"], host="generic", severity="low", cvss=2.0)]
+    result = _filter(findings, epss=_epss(CVE_2020_0002=0.50), min_severity="medium")
+    assert result.kept == []
+    assert result.hidden_below_min == 1
+    kept = _filter(findings, epss=_epss(CVE_2020_0002=0.50))  # without a cut-off it is listed
+    assert [r.tier for r in kept.kept] == [4]
 
 
 def test_critical_without_cve_passes_every_cutoff():

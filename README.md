@@ -114,9 +114,9 @@ hidden:
 
 - `--include-info` shows them again.
 - `--min-severity low|medium|high|critical` also hides findings the scanner rates below that level.
-- The scanner's label never hides a real risk: only tier 4 findings can be hidden. Anything in KEV, or with
-  an EPSS score at or above the threshold, is kept whatever label the scanner gave it. A critical finding
-  without a CVE is kept too.
+- Only tier 4 findings can be hidden. Anything in KEV is kept whatever label the scanner gave it, and so
+  is everything in tier 3: a high EPSS that the scanner also rates medium or worse, and a critical finding
+  without a CVE. A high EPSS on something the scanner rates low is tier 4 and is hidden like any other.
 - With `--min-severity`, informational findings are hidden even if `--include-info` is given.
 
 ### Example
@@ -163,9 +163,16 @@ Data: CISA KEV (2026-12-01), EPSS by FIRST.org (2026-12-09) – see https://www.
 |---|---|
 | 1 | In CISA KEV **and** the host is marked internet-facing |
 | 2 | In CISA KEV |
-| 3 | EPSS ≥ 0.10 (configurable in `scoring.Thresholds`), **or** no CVE but the scanner rates it critical |
+| 3 | EPSS ≥ 0.10 **and** CVSS ≥ 4.0 (without a CVSS score: scanner severity at least medium), **or** no CVE but the scanner rates it critical |
 | 4 | Everything else |
 
+The thresholds (0.10, 4.0, medium) are configurable in `scoring.Thresholds`.
+
+- **KEV is never gated.** A finding in CISA KEV is tier 1 or 2 whatever the scanner calls it. EPSS is different:
+  generic CVEs (an ICMP timestamp reply, for example) can carry a high EPSS while the scanner rates them
+  low, and they should not push real problems out of a top 10. A finding with EPSS ≥ 0.10 but a CVSS below
+  4.0 (or, without a CVSS score, a scanner severity of low or info) is tier 4, and its *Why* column says so:
+  `EPSS 29%, but the scanner rates it low (often a generic CVE).`
 - Inside a tier: EPSS, then CVSS, then exposure, then scanner severity.
 - A finding with several CVEs is ranked by its **worst** CVE (KEV first, then highest EPSS); all of its CVEs
   are listed.

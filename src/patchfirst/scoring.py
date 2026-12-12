@@ -3,8 +3,13 @@
 Tiers (decided by the finding's *worst* CVE):
   1  in CISA KEV and the host is internet-facing
   2  in CISA KEV
-  3  EPSS at or above the threshold (default 10%), or no CVE but scanner severity "critical"
+  3  EPSS at or above the threshold (default 10%) *and* a CVSS of at least 4.0 (or, without a
+     CVSS score, a scanner severity of at least medium), or no CVE but scanner severity "critical"
   4  everything else
+
+KEV is never gated: a KEV finding is tier 1/2 whatever the scanner calls it. EPSS is different:
+generic CVEs (ICMP timestamps, say) can carry a high EPSS while the scanner rates them low, and
+they should not crowd out real problems, so a high EPSS alone does not make tier 3.
 
 Findings without a CVE have no KEV/EPSS data, yet some of the worst problems (unsupported OS,
 default credentials, open shares) never get a CVE, so a critical one is not buried in tier 4.
@@ -24,7 +29,10 @@ from patchfirst.models import SEVERITY_LEVELS, Enriched, Finding
 class Thresholds:
     """Everything tunable about the scoring, in one place."""
 
-    epss_tier3: float = 0.10  # EPSS at or above this puts a non-KEV finding in tier 3
+    epss_tier3: float = 0.10  # EPSS at or above this puts a non-KEV finding in tier 3 ...
+    min_cvss_tier3: float = 4.0  # ... provided its CVSS is at least this (inclusive) ...
+    # ... or, when the scan gives no CVSS score at all, its scanner severity is at least this.
+    no_cvss_tier3_severity: str = "medium"
     # A finding without any CVE at or above this scanner severity also goes to tier 3.
     no_cve_tier3_severity: str = "critical"
 
@@ -98,9 +106,10 @@ def filter_by_severity(
 ) -> FilterResult:
     """Hide informational findings (unless include_info) and those below min_severity.
 
-    Only tier 4 can be hidden. Anything in KEV or with an EPSS score at or above the threshold
-    (tiers 1-3) always stays, whatever label the scanner gave it: exploitation data outranks the
-    scanner's own opinion. Tier 3 also holds critical findings without a CVE; they pass any cut-off.
+    Only tier 4 can be hidden. Anything in KEV (tiers 1-2) always stays, whatever label the
+    scanner gave it: exploitation data outranks the scanner's own opinion. So does tier 3: a high
+    EPSS that the scanner also rates medium or worse, and critical findings without a CVE. A high
+    EPSS on something the scanner rates low is tier 4 and can be hidden like any other.
     """
     cutoff = max(
         _severity_rank(min_severity) if min_severity else 0,
@@ -150,6 +159,30 @@ def _severity_rank(label: str) -> int:
     return SEVERITY_LEVELS.index(label) if label in SEVERITY_LEVELS else 0
 
 
+def _passes_cvss_gate(finding: Finding, thresholds: Thresholds) -> bool:
+    """Does the scanner agree that this is more than a low-risk finding? (tier 3 via EPSS only)"""
+    if finding.cvss is not None:
+        return finding.cvss >= thresholds.min_cvss_tier3
+    return _severity_rank(finding.scanner_severity) >= _severity_rank(
+        thresholds.no_cvss_tier3_severity
+    )
+
+
+def _epss_held_back(
+    finding: Finding,
+    kev_entry: KevEntry | None,
+    epss_score: EpssScore | None,
+    thresholds: Thresholds,
+) -> bool:
+    """High EPSS, not in KEV, but the scanner rates the finding low: tier 4 instead of 3."""
+    return (
+        kev_entry is None
+        and epss_score is not None
+        and epss_score.epss >= thresholds.epss_tier3
+        and not _passes_cvss_gate(finding, thresholds)
+    )
+
+
 def _is_critical_without_cve(finding: Finding, thresholds: Thresholds) -> bool:
     return _severity_rank(finding.scanner_severity) >= _severity_rank(
         thresholds.no_cve_tier3_severity
@@ -174,7 +207,11 @@ def _enrich(
         tier = TIER_EXPOSED_KEV
     elif in_kev:
         tier = TIER_KEV
-    elif epss_score is not None and epss_score.epss >= thresholds.epss_tier3:
+    elif (
+        epss_score is not None
+        and epss_score.epss >= thresholds.epss_tier3
+        and _passes_cvss_gate(finding, thresholds)
+    ):
         tier = TIER_EPSS
     elif cve is None and _is_critical_without_cve(finding, thresholds):
         tier = TIER_EPSS  # tier 3; sorts after CVEs with a real EPSS score (score has no EPSS part)
@@ -250,6 +287,10 @@ def _reason(
 
     if epss_score is None:
         parts.append("no EPSS score available")
+    elif _epss_held_back(finding, kev_entry, epss_score, thresholds):
+        parts.append(
+            f"EPSS {_percent(epss_score.epss)}, but the scanner rates it low (often a generic CVE)"
+        )
     else:
         text = f"EPSS {_percent(epss_score.epss)}"
         if kev_entry is None:
