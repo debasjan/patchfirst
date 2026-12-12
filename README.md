@@ -230,6 +230,17 @@ The CSV and JSON outputs contain every field (all CVEs, KEV date, ransomware fla
 scanner IDs, number of merged findings, ...). Text taken from the scan is sanitised: control characters are
 stripped and CSV cells that a spreadsheet could read as a formula are prefixed with `'`.
 
+## Known limitations
+
+- **An empty report is not an error.** A scan file that parses but contains no findings prints
+  `Note: No findings found in <file>.` and exits with code 0. In a script, check the output as well as the
+  exit code. A file that is not a supported scan at all exits with code 1.
+- **Network error messages come from your operating system** and appear in its language (for example a
+  refused connection on a localised Windows).
+- **Large files.** Scans are read as a stream, but every finding is kept in memory while ranking. One
+  measurement (Windows, Python 3.12): a 473 MB `.nessus` file with 600,000 findings took about 20 seconds and
+  peaked at about 380 MB of RAM, against about 95 MB for a tiny file. Your numbers will differ.
+
 ## Security notes
 
 Scanner exports are untrusted input. They are parsed with `defusedxml`: DTDs and entity declarations are
