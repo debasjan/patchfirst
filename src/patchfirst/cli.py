@@ -1,6 +1,7 @@
 """Command-line interface."""
 
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -31,6 +32,8 @@ app = typer.Typer(
 
 console = Console()
 err_console = Console(stderr=True)
+
+DOWNLOAD_NOTICE = "Downloading EPSS and KEV feeds (~5 MB)..."
 
 
 class MinSeverity(StrEnum):
@@ -179,10 +182,12 @@ def analyze(
 def update() -> None:
     """Refresh the EPSS and CISA KEV cache."""
     failed = False
+    notify = _download_notice()
     with err_console.status("Downloading feeds..."):
         for label, loader in (
-            ("KEV", lambda: load_kev(force=True)),
-            ("EPSS", lambda: load_epss(only=(), force=True)),  # only=() skips holding all rows
+            ("KEV", lambda: load_kev(force=True, on_download=notify)),
+            # only=() skips holding all rows
+            ("EPSS", lambda: load_epss(only=(), force=True, on_download=notify)),
         ):
             try:
                 feed = loader()
@@ -248,9 +253,30 @@ def _fail(message: str, code: int = 1) -> NoReturn:
     raise typer.Exit(code)
 
 
+def _download_notice() -> Callable[[], None]:
+    """A callback that says once, on stderr, that feeds are being downloaded.
+
+    The spinner is invisible when output is piped or not a terminal, and a first run can take
+    several seconds, so this is a plain line. It goes to stderr, never into JSON/CSV on stdout.
+    """
+    shown = False
+
+    def notify() -> None:
+        nonlocal shown
+        if not shown:
+            shown = True
+            err_console.print(Text(DOWNLOAD_NOTICE))
+
+    return notify
+
+
 def _load_feeds(*, offline: bool, only: set[str]) -> tuple[KevCatalog, EpssScores]:
+    notify = _download_notice()
     try:
-        return load_kev(offline=offline), load_epss(only=only, offline=offline)
+        return (
+            load_kev(offline=offline, on_download=notify),
+            load_epss(only=only, offline=offline, on_download=notify),
+        )
     except FeedError as exc:
         _fail(str(exc))
 

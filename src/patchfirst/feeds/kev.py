@@ -7,6 +7,7 @@ we do not need.
 """
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -83,6 +84,7 @@ def load_kev(
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
     now: datetime | None = None,
+    on_download: Callable[[], None] | None = None,
 ) -> KevCatalog:
     """Return the KEV catalog (cache-first; see load_through_cache for the rules)."""
     loaded = load_through_cache(
@@ -95,6 +97,7 @@ def load_kev(
         cache_dir=cache_dir,
         client=client,
         now=now,
+        on_download=on_download,
     )
     return replace(loaded.value, stale=loaded.stale, warning=loaded.warning)
 

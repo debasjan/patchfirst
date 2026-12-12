@@ -407,6 +407,39 @@ def test_update_downloads_both_feeds(empty_cache_dir, monkeypatch):
     assert (empty_cache_dir / "epss.csv.gz").exists()
 
 
+NOTICE = "Downloading EPSS and KEV feeds (~5 MB)..."
+
+
+def test_first_run_announces_the_download_once_on_stderr(empty_cache_dir, monkeypatch):
+    _fake_download(monkeypatch)
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "json"])
+    assert result.exit_code == 0, result.output
+    assert result.stderr.count(NOTICE) == 1  # once, although two feeds are fetched
+    assert NOTICE not in result.stdout
+    assert json.loads(result.stdout)["results"]  # stdout is still clean JSON
+
+
+def test_download_notice_does_not_touch_csv_on_stdout(empty_cache_dir, monkeypatch):
+    _fake_download(monkeypatch)
+    result = runner.invoke(app, ["analyze", NESSUS, "-f", "csv"])
+    assert NOTICE in result.stderr
+    assert result.stdout.startswith("rank,")
+
+
+def test_no_download_notice_when_the_cache_is_fresh_or_offline(cache_dir):
+    fresh = runner.invoke(app, ["analyze", NESSUS, "-f", "csv"])
+    offline = runner.invoke(app, ["analyze", NESSUS, "-f", "csv", "--offline"])
+    assert NOTICE not in fresh.stderr
+    assert NOTICE not in offline.stderr
+
+
+def test_update_announces_the_download_on_stderr(empty_cache_dir, monkeypatch):
+    _fake_download(monkeypatch)
+    result = runner.invoke(app, ["update"])
+    assert result.stderr.count(NOTICE) == 1
+    assert NOTICE not in result.stdout
+
+
 def test_update_failure_exits_nonzero_even_with_old_cache(cache_dir, monkeypatch):
     _fake_download(monkeypatch, fail=("empiricalsecurity",))
     result = runner.invoke(app, ["update"])

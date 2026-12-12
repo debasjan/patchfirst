@@ -78,11 +78,13 @@ def load_through_cache[T](
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
     now: datetime | None = None,
+    on_download: Callable[[], None] | None = None,
 ) -> Loaded[T]:
     """Return a parsed feed, using the cache while it is fresh.
 
     offline: never touch the network; a stale cache is returned with a warning.
     force:   always try to download (used by `update`).
+    on_download: called just before a download starts, so the CLI can tell the user.
     If the download or its validation fails and a cache exists, the cached copy is
     returned with a warning. A downloaded file is parsed *before* it replaces the cache.
     `parse(raw, fetched_at)` must raise FeedError on bad input.
@@ -109,6 +111,8 @@ def load_through_cache[T](
     if cached is not None and cached.is_fresh(now) and not force:
         return from_cache(cached)
 
+    if on_download is not None:
+        on_download()
     try:
         raw = download(url, client=client)
         value = parse(raw, now)

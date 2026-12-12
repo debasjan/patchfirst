@@ -76,7 +76,9 @@ patchfirst analyze scan.nessus --top 100000 --format csv --output ranked.csv
 patchfirst analyze scan.nessus --format json | jq '.results[0]'
 ```
 
-Feeds are downloaded on first use and cached for 24 hours. `--offline` uses only the cache and warns if it
+**The first run needs internet.** Feeds (about 5 MB: EPSS and CISA KEV) are downloaded on first use and
+cached for 24 hours; PatchFirst says so on stderr (`Downloading EPSS and KEV feeds (~5 MB)...`), which never
+mixes into CSV or JSON on stdout. `--offline` uses only the cache and warns if it
 is stale. If a refresh fails, PatchFirst falls back to the cached copy and says so. `patchfirst update`,
 by contrast, exits with an error when the refresh fails.
 

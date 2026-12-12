@@ -13,7 +13,7 @@ querying per scan. Source and format verified on 2026-12-10:
 
 import gzip
 import zlib
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from datetime import datetime
 from io import BytesIO
@@ -116,6 +116,7 @@ def load_epss(
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
     now: datetime | None = None,
+    on_download: Callable[[], None] | None = None,
 ) -> EpssScores:
     """Return EPSS scores (cache-first; see load_through_cache for the rules)."""
     loaded = load_through_cache(
@@ -128,6 +129,7 @@ def load_epss(
         cache_dir=cache_dir,
         client=client,
         now=now,
+        on_download=on_download,
     )
     return replace(loaded.value, stale=loaded.stale, warning=loaded.warning)
 
