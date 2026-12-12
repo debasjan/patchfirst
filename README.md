@@ -238,8 +238,9 @@ stripped and CSV cells that a spreadsheet could read as a formula are prefixed w
 - **Network error messages come from your operating system** and appear in its language (for example a
   refused connection on a localised Windows).
 - **Large files.** Scans are read as a stream, but every finding is kept in memory while ranking. One
-  measurement (Windows, Python 3.12): a 473 MB `.nessus` file with 600,000 findings took about 20 seconds and
-  peaked at about 380 MB of RAM, against about 95 MB for a tiny file. Your numbers will differ.
+  measurement (Windows, Python 3.12, a single run): a 473 MB `.nessus` file with 600,000 findings took about
+  20 seconds and peaked at about 380 MB of RAM, against about 95 MB for a tiny file. Treat it as an
+  illustration, not a guarantee; your numbers will differ.
 
 ## Security notes
 
