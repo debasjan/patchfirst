@@ -61,7 +61,8 @@ pip install -e .
 ```
 
 **With pipx** (installs the `patchfirst` command in its own environment, no activation needed), from the
-checkout: `pipx install .`
+checkout: `pipx install .`. If pipx warns that its bin directory is not on your PATH, run
+`pipx ensurepath` once and open a new terminal window so that `patchfirst` is found.
 
 For development (tests and linting): `pip install -e ".[dev]"`.
 
