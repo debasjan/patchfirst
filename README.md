@@ -195,6 +195,55 @@ finding, and rank 6 is a finding without a CVE that the scanner rates critical (
 Data: CISA KEV (2026-12-01), EPSS by FIRST.org (2026-12-09) – see https://www.first.org/epss
 ```
 
+### How fresh is the data? (the Scan / EPSS / KEV lines)
+
+A ranking is only as current as the scan and the two feeds behind it, so the table ends with three lines:
+
+```
+Scan: 2026-12-07 (5 days ago)
+EPSS: 2026-12-12 (today)
+KEV:  2026-12-11 (1 day ago)
+```
+
+- **Scan date.** OpenVAS/Greenbone: the end of the scan (`scan_end`, or the report timestamp if that is
+  missing). Nessus: the oldest `HOST_END` of any host, so the line describes the stalest part of the scan.
+  Only the calendar date is used and no time zone is applied, because scanners write local time without a
+  zone. A file without a date shows `Scan: unknown`; that is never an error.
+- **Warnings** appear in colour under the three lines, also with `--offline`:
+  - scan older than 7 days: yellow, "consider rescanning";
+  - scan older than 30 days: red, "rescan recommended";
+  - EPSS or KEV data older than 2 days: yellow, "run `patchfirst update` to refresh it";
+  - scan date more than a day in the future: yellow, "check the scanner's clock".
+- **CSV and JSON.** With `--format csv` or `--format json` the warnings go to stderr (`Warning: ...`), so
+  stdout stays clean. JSON carries the dates and the warning texts in
+  `summary.freshness` (`scan_date`, `epss_date`, `kev_date`, `warnings`); the CSV columns are unchanged.
+
+The thresholds (2, 7 and 30 days) are constants at the top of `freshness.py`.
+
+### Reports without CVE references
+
+KEV and EPSS are looked up by CVE id. Some scanner exports carry none: a Greenbone installation can produce
+reports that hold only CERT-Bund or DFN-CERT references, for example. When a report has no CVE at all,
+PatchFirst still runs but says so (under the table, and on stderr or in `summary.warnings` for CSV and JSON):
+
+```
+No CVE references found in this report. EPSS/KEV prioritization is not possible; results are ordered by scanner severity only.
+```
+
+Everything then ranks by the scanner's own severity, which is exactly what PatchFirst exists to avoid, so treat
+that output as a plain list, not as a prioritisation. To check a file before you run anything:
+
+```bash
+grep -c 'type="cve"' report.xml     # OpenVAS/Greenbone: 0 means no CVE references
+grep -c '<cve>' scan.nessus         # Nessus
+```
+
+`grep -c` counts matching *lines*; on a report written as one long line, use
+`grep -o 'type="cve"' report.xml | wc -l` instead. In PowerShell:
+`([regex]::Matches((Get-Content report.xml -Raw), 'type="cve"')).Count`. If the count is 0, export the scan
+again from a scanner or setup whose reports include CVE ids; PatchFirst does not guess CVEs from titles or
+descriptions.
+
 ## How findings are ranked
 
 | Tier | Rule |
