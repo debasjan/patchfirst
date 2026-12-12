@@ -146,6 +146,104 @@ def test_table_host_cell_shows_shortened_ports():
 # --- summary notes ----------------------------------------------------------------------------
 
 
+# --- narrow terminals: two lines per finding ---------------------------------------------------
+
+
+def _render(renderable, width):
+    from rich.console import Console
+
+    console = Console(width=width, force_terminal=False, color_system=None, record=True)
+    console.print(renderable)
+    return console.export_text().splitlines()
+
+
+def _narrow_item(
+    host="192.0.2.10", title="Remote code execution in the thing", reason="Because.", **kw
+):
+    from patchfirst.models import Enriched, Finding
+
+    finding = Finding(
+        host=host,
+        port=443,
+        protocol="tcp",
+        scanner_id="1",
+        title=title,
+        cves=["CVE-2020-0001"],
+        cvss=9.8,
+        scanner_severity="high",
+        source="nessus",
+    )
+    return Enriched(
+        finding=finding,
+        cve="CVE-2020-0001",
+        epss=0.5,
+        epss_percentile=0.9,
+        in_kev=True,
+        kev_date_added=None,
+        kev_known_ransomware=False,
+        exposed=False,
+        score=1.0,
+        tier=2,
+        reason=reason,
+        occurrences=1,
+        ports=((443, "tcp"),),
+        **kw,
+    )
+
+
+def test_render_results_picks_the_layout_by_width():
+    from patchfirst.output import NarrowList, render_results
+
+    items = [_narrow_item()]
+    assert isinstance(render_results(items, 99), NarrowList)
+    assert not isinstance(render_results(items, 100), NarrowList)
+    assert not isinstance(render_results(items, 160), NarrowList)
+
+
+def test_narrow_list_has_the_facts_on_line_one_and_the_why_indented_below():
+    from patchfirst.output import NarrowList
+
+    lines = _render(NarrowList([_narrow_item(reason="In CISA KEV since 2021-12-10.")]), 80)
+    first = next(line for line in lines if line.lstrip().startswith("1"))
+    for part in ("2", "CVE-2020-0001", "192.0.2.10:443", "9.8", "50%", "yes", "Remote code"):
+        assert part in first
+    why = lines[lines.index(first) + 1]
+    assert why.startswith("     In CISA KEV since 2021-12-10.")
+
+
+def test_narrow_list_never_exceeds_the_width_and_cuts_long_titles_with_an_ellipsis():
+    from patchfirst.output import NarrowList
+
+    item = _narrow_item(title="A very long title " * 10, reason="word " * 40)
+    lines = _render(NarrowList([item]), 80)
+    assert max(len(line) for line in lines) <= 80
+    assert any(line.endswith("…") for line in lines)
+    assert sum(1 for line in lines if line.startswith("     word")) >= 2  # Why wraps, indented
+    # Even on a very narrow terminal nothing is wider than the terminal.
+    assert max(len(line) for line in _render(NarrowList([item]), 60)) <= 60
+
+
+def test_narrow_list_keeps_the_address_whole_and_moves_the_title_down_when_squeezed():
+    from patchfirst.output import NarrowList
+
+    host = "a-very-long-host-name.internal.example.org"
+    lines = _render(NarrowList([_narrow_item(host=host, title="Squeezed title text")]), 70)
+    assert any(f"{host}:443" in line for line in lines)  # never split
+    first = next(line for line in lines if line.lstrip().startswith("1"))
+    assert "Squeezed" not in first
+    assert any(line.strip() == "Squeezed title text" for line in lines)
+
+
+def test_narrow_list_does_not_interpret_markup_or_control_characters():
+    from patchfirst.output import NarrowList
+
+    item = _narrow_item(title="[bold red]X[/bold red]\x1b[31m", reason="[link=http://x]y[/link]")
+    text = "\n".join(_render(NarrowList([item]), 80))
+    assert "[bold red]X[/bold red]" in text
+    assert "[link=http://x]y[/link]" in text
+    assert "\x1b" not in text
+
+
 def test_summary_notes_report_hidden_findings():
     summary = Summary(200, 150, 4, 10, hidden_info=142, hidden_below_min=7, min_severity="high")
     assert summary.notes() == [

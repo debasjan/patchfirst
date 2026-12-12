@@ -8,6 +8,7 @@ markup in it, and CSV cells that a spreadsheet could take for a formula are neut
 import csv
 import io
 import json
+import textwrap
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -206,6 +207,66 @@ def render_table(results: list[Enriched]) -> Table:
             Text(clean(item.reason)),
         )
     return table
+
+
+NARROW_BELOW = 100  # terminals narrower than this get the two-line layout instead of the table
+_NARROW_INDENT = 5  # the Why lines are indented under the rank and tier
+_MIN_TITLE = 12  # a title squeezed below this moves to its own line
+
+
+class NarrowList:
+    """Two lines per finding, for terminals too narrow for the full table.
+
+    Line 1: rank, tier, CVE, host(:ports), CVSS, EPSS, KEV, then the title (cut with an ellipsis
+    when it does not fit; CSV and JSON have the full text). Line 2 and on: the Why text, indented.
+    Nothing from the scan is interpreted as markup, and an address is never split.
+    """
+
+    def __init__(self, results: list[Enriched]) -> None:
+        self.results = results
+
+    def __rich_console__(self, console, options):
+        width = options.max_width
+        cves = [_cve_label(item) for item in self.results]
+        hosts = [clean(_host_label(item)) for item in self.results]
+        cve_w = max([3, *map(len, cves)])
+        host_w = max([4, *map(len, hosts)])
+        fixed = f" #  T  {'CVE':<{cve_w}}  {'Host':<{host_w}}  CVSS  EPSS  KEV  "
+        yield Text(f"{fixed}Title"[:width], style="bold")
+        yield Text("─" * min(width, len(fixed) + 5), style="dim")
+        for rank, (item, cve, host) in enumerate(zip(self.results, cves, hosts, strict=True), 1):
+            f = item.finding
+            cvss = "-" if f.cvss is None else f"{f.cvss:.1f}"
+            epss = "-" if item.epss is None else _percent(item.epss)
+            line = Text(f"{rank:>2}  ")
+            line.append(str(item.tier), style="bold red" if item.tier <= 2 else "")
+            line.append(f"  {cve:<{cve_w}}  {host:<{host_w}}  {cvss:>4}  {epss:>4}  ")
+            line.append(f"{_kev_label(item):<3}", style="bold red" if item.in_kev else "")
+            line.append("  ")
+            title = clean(f.title)
+            room = width - len(line.plain)
+            if room >= _MIN_TITLE:
+                shown = title if len(title) <= room else title[: room - 1] + "…"
+                line.append(shown, style="bold")
+                title_line = None
+            else:  # a very long host leaves no room: the title gets a line of its own
+                title_line = title
+            yield line
+            indent = " " * _NARROW_INDENT
+            if title_line is not None:
+                for part in textwrap.wrap(
+                    title_line, width - _NARROW_INDENT, break_long_words=False
+                ):
+                    yield Text(indent + part, style="bold")
+            for part in textwrap.wrap(
+                clean(item.reason), width - _NARROW_INDENT, break_long_words=False
+            ):
+                yield Text(indent + part, style="dim")
+
+
+def render_results(results: list[Enriched], width: int):
+    """The full table on a wide terminal, the two-line list on a narrow one."""
+    return NarrowList(results) if width < NARROW_BELOW else render_table(results)
 
 
 LEVEL_STYLE = {None: "dim", "warning": "yellow", "critical": "bold red"}

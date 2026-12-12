@@ -562,6 +562,25 @@ def test_host_addresses_are_never_broken_on_an_80_column_terminal(cache_dir):
         assert column in header
 
 
+def test_narrow_terminal_gets_two_lines_per_finding_and_wide_gets_the_table(cache_dir):
+    narrow = runner.invoke(app, ["analyze", NESSUS, "--top", "3"], env={"COLUMNS": "80"})
+    wide = runner.invoke(app, ["analyze", NESSUS, "--top", "3"], env={"COLUMNS": "140"})
+    assert "In CISA KEV since" in narrow.stdout
+    assert any(line.startswith("     In CISA KEV") for line in narrow.stdout.splitlines())
+    assert "Tier" not in narrow.stdout  # no table header
+    assert "Tier" in wide.stdout
+    assert not any(line.startswith("     In CISA KEV") for line in wide.stdout.splitlines())
+
+
+def test_output_file_always_uses_the_table_even_in_a_narrow_terminal(cache_dir, tmp_path):
+    target = tmp_path / "out.txt"
+    result = runner.invoke(
+        app, ["analyze", NESSUS, "--top", "3", "--output", str(target)], env={"COLUMNS": "80"}
+    )
+    assert result.exit_code == 0, result.output
+    assert "Tier" in target.read_text(encoding="utf-8")
+
+
 def test_table_summary_lists_hidden_findings(cache_dir):
     result = runner.invoke(app, ["analyze", NESSUS], env=WIDE)
     assert "3 informational findings hidden (use --include-info)" in result.stdout

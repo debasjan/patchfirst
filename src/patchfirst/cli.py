@@ -344,7 +344,8 @@ def _emit_table(
         Text(summary.line(), style="bold"),
         *(Text(note, style="yellow") for note in summary.notes()),
     ]
-    table = output.render_table(shown)
+    # A file is always written at 160 columns, so only the terminal can get the narrow layout.
+    table = output.render_results(shown, 160 if out is not None else console.width)
     # Under the table: warnings about the report, how old the data is, then the source credit.
     footer = [
         *(Text(text, style="yellow") for text in summary.warnings),

@@ -110,9 +110,11 @@ by contrast, exits with an error when the refresh fails.
 The cache lives in your OS cache directory (`patchfirst info` shows where). Set the environment variable
 `PATCHFIRST_CACHE_DIR` to use another folder, for example on a server or in a container.
 
-**Terminal width.** The table is laid out for about 120 columns. On a narrower terminal the *Title* and
-*Why* columns shrink and wrap first; the *Host* column never breaks an address in the middle. At 80 columns
-*Why* gets very narrow, so widen the window or use `--format csv` / `--format json` to read the full text.
+**Terminal width.** On a terminal of 100 columns or more you get the table below. On a narrower one
+(an 80-column window, say) PatchFirst switches to a list with two lines per finding: first the rank, tier,
+CVE, host, CVSS, EPSS, KEV and the title (cut with `…` if it does not fit), then the *Why* text, indented
+underneath. An address is never broken in the middle in either layout. `--format csv` and `--format json`
+always have the full text, and `--output FILE` writes the table.
 
 ### Marking internet-facing hosts (`--exposed`)
 
