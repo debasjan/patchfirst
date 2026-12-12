@@ -191,13 +191,18 @@ def _narrow_item(
     )
 
 
-def test_render_results_picks_the_layout_by_width():
-    from patchfirst.output import NarrowList, render_results
+@pytest.mark.parametrize(
+    ("width", "narrow"),
+    [(40, True), (80, True), (98, True), (99, True), (100, False), (101, False), (160, False)],
+)
+def test_render_results_picks_the_layout_by_width(width, narrow):
+    # The edge matters: on Windows a redirected stream reports COLUMNS - 1, so COLUMNS=100 arrives
+    # here as 99 (narrow) and COLUMNS=101 as 100 (the table).
+    from patchfirst.output import NARROW_BELOW, NarrowList, render_results
 
-    items = [_narrow_item()]
-    assert isinstance(render_results(items, 99), NarrowList)
-    assert not isinstance(render_results(items, 100), NarrowList)
-    assert not isinstance(render_results(items, 160), NarrowList)
+    assert NARROW_BELOW == 100
+    layout = render_results([_narrow_item()], width)
+    assert isinstance(layout, NarrowList) is narrow
 
 
 def test_narrow_list_has_the_facts_on_line_one_and_the_why_indented_below():
