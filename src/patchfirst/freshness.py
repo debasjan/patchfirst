@@ -41,6 +41,8 @@ class Freshness:
     kev_date: date | None
     lines: tuple[FreshnessLine, ...]
     warnings: tuple[FreshnessWarning, ...]
+    epss_fetched: date | None = None  # when the cached copy was downloaded
+    kev_fetched: date | None = None
 
 
 def to_date(value: datetime | None) -> date | None:
@@ -53,16 +55,27 @@ def assess(
     epss_date: date | None,
     kev_date: date | None,
     now: datetime | None = None,
+    *,
+    epss_fetched: date | None = None,
+    kev_fetched: date | None = None,
 ) -> Freshness:
-    """Age of the scan and of both feeds, with the warnings the thresholds call for."""
+    """Age of the scan and of both feeds, with the warnings the thresholds call for.
+
+    A feed is as old as its *download*, not as its own date: CISA publishes the KEV catalog on
+    weekdays only, so on a Monday a copy fetched minutes ago still says "released Friday". The
+    feed's own date is shown for information. A copy without a known download time is judged
+    by the feed's own date instead.
+    """
     today = (now or datetime.now(UTC)).date()
     warnings: list[FreshnessWarning] = []
     lines = [
         _scan_line(scan_date, today, warnings),
-        _feed_line("EPSS", epss_date, today, warnings),
-        _feed_line("KEV", kev_date, today, warnings),
+        _feed_line("EPSS", epss_date, epss_fetched, "scores for", today, warnings),
+        _feed_line("KEV", kev_date, kev_fetched, "catalog released", today, warnings),
     ]
-    return Freshness(scan_date, epss_date, kev_date, tuple(lines), tuple(warnings))
+    return Freshness(
+        scan_date, epss_date, kev_date, tuple(lines), tuple(warnings), epss_fetched, kev_fetched
+    )
 
 
 def _scan_line(
@@ -93,21 +106,28 @@ def _scan_line(
 
 
 def _feed_line(
-    label: str, feed_date: date | None, today: date, warnings: list[FreshnessWarning]
+    label: str,
+    feed_date: date | None,
+    fetched: date | None,
+    dated: str,
+    today: date,
+    warnings: list[FreshnessWarning],
 ) -> FreshnessLine:
-    if feed_date is None:
-        return FreshnessLine(label, "unknown")
-    age = (today - feed_date).days
-    text = f"{feed_date.isoformat()} ({_age(age)})"
+    if fetched is None:  # no download time on record: the feed's own date is all there is
+        if feed_date is None:
+            return FreshnessLine(label, "unknown")
+        age = (today - feed_date).days
+        text = f"{feed_date.isoformat()} ({_age(age)})"
+        what = f"{label} data is {age} days old ({feed_date.isoformat()})"
+    else:
+        age = (today - fetched).days
+        text = f"fetched {fetched.isoformat()} ({_age(age)})"
+        if feed_date is not None:
+            text += f", {dated} {feed_date.isoformat()}"
+        what = f"{label} data was fetched {age} days ago ({fetched.isoformat()})"
     if age <= FEED_WARN_DAYS:
         return FreshnessLine(label, text)
-    warnings.append(
-        FreshnessWarning(
-            "warning",
-            f"{label} data is {age} days old ({feed_date.isoformat()}); "
-            "run `patchfirst update` to refresh it.",
-        )
-    )
+    warnings.append(FreshnessWarning("warning", f"{what}; run `patchfirst update` to refresh it."))
     return FreshnessLine(label, text, "warning")
 
 

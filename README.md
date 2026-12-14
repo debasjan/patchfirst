@@ -202,8 +202,8 @@ A ranking is only as current as the scan and the two feeds behind it, so the tab
 
 ```
 Scan: 2026-12-07 (5 days ago)
-EPSS: 2026-12-12 (today)
-KEV:  2026-12-11 (1 day ago)
+EPSS: fetched 2026-12-14 (today), scores for 2026-12-13
+KEV:  fetched 2026-12-14 (today), catalog released 2026-12-11
 ```
 
 - **Scan date.** OpenVAS/Greenbone: the end of the scan (`scan_end`, or the report timestamp if that is
@@ -213,11 +213,15 @@ KEV:  2026-12-11 (1 day ago)
 - **Warnings** appear in colour under the three lines, also with `--offline`:
   - scan older than 7 days: yellow, "consider rescanning";
   - scan older than 30 days: red, "rescan recommended";
-  - EPSS or KEV data older than 2 days: yellow, "run `patchfirst update` to refresh it";
+  - EPSS or KEV data downloaded more than 2 days ago: yellow, "run `patchfirst update` to refresh it".
+    The age counts from the download into the cache, not from the feed's own date: CISA publishes the
+    KEV catalog on weekdays only, so a copy fetched on Monday morning still says "released Friday" and is
+    not stale. The feed's own date is shown for information;
   - scan date more than a day in the future: yellow, "check the scanner's clock".
 - **CSV and JSON.** With `--format csv` or `--format json` the warnings go to stderr (`Warning: ...`), so
   stdout stays clean. JSON carries the dates and the warning texts in
-  `summary.freshness` (`scan_date`, `epss_date`, `kev_date`, `warnings`); the CSV columns are unchanged.
+  `summary.freshness` (`scan_date`, `epss_date`, `kev_date`, `epss_fetched`, `kev_fetched`, `warnings`);
+  the CSV columns are unchanged.
 
 The thresholds (2, 7 and 30 days) are constants at the top of `freshness.py`.
 

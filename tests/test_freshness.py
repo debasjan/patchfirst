@@ -67,6 +67,41 @@ def test_feed_warning_names_the_feed_and_the_fix():
     assert result.lines[0].level is None
 
 
+def test_feed_age_counts_from_the_download_not_from_the_feed_date():
+    # Monday, minutes after a download: the catalog says Friday, the feed is not stale.
+    monday = datetime(2026, 12, 14, 8, 35, tzinfo=UTC)
+    friday, today = date(2026, 12, 11), monday.date()
+    result = assess(
+        today, date(2026, 12, 13), friday, monday, epss_fetched=today, kev_fetched=today
+    )
+    assert result.warnings == ()
+    assert result.lines[1].text == "fetched 2026-12-14 (today), scores for 2026-12-13"
+    assert result.lines[2].text == "fetched 2026-12-14 (today), catalog released 2026-12-11"
+    assert (result.epss_fetched, result.kev_fetched) == (today, today)
+
+
+@pytest.mark.parametrize(("age", "warns"), [(2, False), (3, True)])
+def test_download_age_threshold_is_two_days(age, warns):
+    result = assess(TODAY, TODAY, TODAY, NOW, kev_fetched=_days_ago(age), epss_fetched=TODAY)
+    assert bool(result.warnings) is warns
+
+
+def test_a_fresh_feed_date_does_not_hide_an_old_download():
+    # The cache file is five days old even though the data inside claims to be from today.
+    result = assess(TODAY, TODAY, TODAY, NOW, epss_fetched=_days_ago(5), kev_fetched=TODAY)
+    (warning,) = result.warnings
+    assert warning.text == (
+        "EPSS data was fetched 5 days ago (2026-12-05); run `patchfirst update` to refresh it."
+    )
+    assert result.lines[1].level == "warning" and result.lines[2].level is None
+
+
+def test_download_date_is_shown_even_when_the_feed_has_no_date():
+    result = assess(None, None, None, NOW, kev_fetched=TODAY)
+    assert result.lines[2].text == "fetched 2026-12-10 (today)"
+    assert result.lines[1].text == "unknown"
+
+
 def test_unknown_dates_are_shown_as_unknown_without_crashing():
     result = assess(None, None, None, NOW)
     assert [line.text for line in result.lines] == ["unknown"] * 3

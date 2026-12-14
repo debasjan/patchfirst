@@ -44,6 +44,8 @@ def cache_dir(tmp_path, monkeypatch):
     (directory / "epss.csv.gz").write_bytes(
         gzip.compress((FIXTURES / "epss_sample.csv").read_bytes())
     )
+    for name in ("kev.json", "epss.csv.gz"):
+        _age(directory / name, hours=2)  # downloaded two hours before NOW
     monkeypatch.setattr(cache, "default_cache_dir", lambda: directory)
     return directory
 
@@ -56,7 +58,8 @@ def empty_cache_dir(tmp_path, monkeypatch):
 
 
 def _age(path: Path, hours: float) -> None:
-    stamp = (datetime.now(UTC) - timedelta(hours=hours)).timestamp()
+    """Make a cache file look downloaded `hours` before NOW (the pinned clock, not the real one)."""
+    stamp = (NOW - timedelta(hours=hours)).timestamp()
     os.utime(path, (stamp, stamp))
 
 
@@ -120,7 +123,9 @@ def test_analyze_json(cache_dir):
     # sample.nessus carries no HOST_END, so the scan date is unknown; "now" is NOW (2026-12-10).
     assert freshness["scan_date"] is None
     assert (freshness["epss_date"], freshness["kev_date"]) == ("2026-12-09", "2026-12-01")
-    assert len(freshness["warnings"]) == 1 and "KEV data is 9 days old" in freshness["warnings"][0]
+    # Both feeds were downloaded today, so the old KEV catalog date is not a reason to warn.
+    assert (freshness["epss_fetched"], freshness["kev_fetched"]) == ("2026-12-10", "2026-12-10")
+    assert freshness["warnings"] == []
     assert sources == [
         {
             "name": "CISA KEV",
@@ -187,20 +192,21 @@ def test_table_shows_scan_epss_and_kev_age_under_the_table(cache_dir, tmp_path):
     assert result.exit_code == 0, result.output
     lines = result.stdout.rstrip("\n").splitlines()
     assert lines[-1] == DATA_LINE
-    assert lines[-5:-2] == [
+    # The feeds' own dates are shown for information; they do not decide the warnings.
+    assert lines[-4:-1] == [
         "Scan: 2026-12-04 (6 days ago)",
-        "EPSS: 2026-12-09 (1 day ago)",
-        "KEV:  2026-12-01 (9 days ago)",
+        "EPSS: fetched 2026-12-10 (today), scores for 2026-12-09",
+        "KEV:  fetched 2026-12-10 (today), catalog released 2026-12-01",
     ]
-    assert lines[-2].startswith("KEV data is 9 days old (2026-12-01)")  # feeds are > 2 days old
+    assert not any("data was fetched" in line for line in lines)
 
 
-def test_old_scan_is_flagged_for_rescan_and_stale_feeds_also_when_offline(cache_dir, tmp_path):
+def test_old_scan_is_flagged_for_rescan_also_when_offline(cache_dir, tmp_path):
     scan = _nessus_scan(tmp_path, "Sat Oct 31 10:00:00 2026")  # 40 days before NOW
     result = runner.invoke(app, ["analyze", scan, "--offline"], env=WIDE)
     assert result.exit_code == 0, result.output
     assert "Scan is 40 days old (2026-10-31): rescan recommended." in result.stdout
-    assert "KEV data is 9 days old" in result.stdout
+    assert "data was fetched" not in result.stdout  # the cache itself is fresh
 
 
 def test_unknown_scan_date_is_shown_and_does_not_fail(cache_dir, tmp_path):
@@ -218,8 +224,70 @@ def test_json_freshness_block(cache_dir, tmp_path):
     assert (freshness["epss_date"], freshness["kev_date"]) == ("2026-12-09", "2026-12-01")
     assert freshness["warnings"][0].startswith("Scan is 40 days old")
     assert "rescan recommended" in freshness["warnings"][0]
-    assert any(w.startswith("KEV data is 9 days old") for w in freshness["warnings"])
+    assert len(freshness["warnings"]) == 1  # the feeds are fresh: only the scan is flagged
     assert "Warning: Scan is 40 days old" in " ".join(result.stderr.split())  # stdout stays JSON
+
+
+# --- analyze: feed age counts from the download, not from the feed's own date -------------------
+
+
+def _monday(monkeypatch):
+    monday = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(cli, "_now", lambda: monday)
+
+
+def test_fresh_update_on_a_monday_does_not_warn_about_the_friday_catalog(
+    empty_cache_dir, monkeypatch
+):
+    # The fixture catalog is dated 2026-12-01: far older than 2 days, but it was just downloaded.
+    _monday(monkeypatch)
+    _fake_download(monkeypatch)
+    result = runner.invoke(app, ["analyze", NESSUS], env=WIDE)
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.rstrip("\n").splitlines()
+    assert "KEV:  fetched 2026-12-14 (today), catalog released 2026-12-01" in lines
+    assert "EPSS: fetched 2026-12-14 (today), scores for 2026-12-09" in lines
+    assert "data was fetched" not in result.stdout
+
+
+def test_old_cache_warns_by_download_date(cache_dir):
+    _age(cache_dir / "kev.json", hours=24 * 5)  # downloaded 2026-12-05
+    result = runner.invoke(app, ["analyze", NESSUS, "--offline"], env=WIDE)
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.rstrip("\n").splitlines()
+    assert "KEV:  fetched 2026-12-05 (5 days ago), catalog released 2026-12-01" in lines
+    assert any(line.startswith("KEV data was fetched 5 days ago (2026-12-05)") for line in lines)
+    assert "EPSS data" not in result.stdout  # the other feed is fresh
+
+
+def test_two_day_old_cache_is_still_fine_and_three_days_is_not(cache_dir):
+    _age(cache_dir / "kev.json", hours=24 * 2)
+    assert "data was fetched" not in runner.invoke(app, ["analyze", NESSUS, "--offline"]).stdout
+    _age(cache_dir / "kev.json", hours=24 * 3)
+    assert (
+        "KEV data was fetched 3 days ago"
+        in runner.invoke(app, ["analyze", NESSUS, "--offline"], env=WIDE).stdout
+    )
+
+
+def test_old_cache_json_has_the_download_dates_and_keeps_the_old_keys(cache_dir):
+    _age(cache_dir / "epss.csv.gz", hours=24 * 4)
+    result = runner.invoke(app, ["analyze", NESSUS, "--offline", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    freshness = json.loads(result.stdout)["summary"]["freshness"]
+    assert set(freshness) == {
+        "scan_date",
+        "epss_date",
+        "kev_date",
+        "epss_fetched",
+        "kev_fetched",
+        "warnings",
+    }
+    assert (freshness["epss_fetched"], freshness["kev_fetched"]) == ("2026-12-06", "2026-12-10")
+    assert (freshness["epss_date"], freshness["kev_date"]) == ("2026-12-09", "2026-12-01")
+    assert freshness["warnings"] == [
+        "EPSS data was fetched 4 days ago (2026-12-06); run `patchfirst update` to refresh it."
+    ]
 
 
 def test_csv_has_no_freshness_columns_and_stays_clean(cache_dir, tmp_path):

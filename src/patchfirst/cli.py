@@ -154,7 +154,14 @@ def analyze(
         warnings=output.report_warnings(findings),
     )
     now = _now()
-    freshness = assess(report.scan_date, to_date(epss.score_date), to_date(kev.date_released), now)
+    freshness = assess(
+        report.scan_date,
+        to_date(epss.score_date),
+        to_date(kev.date_released),
+        now,
+        epss_fetched=to_date(epss.fetched_at),
+        kev_fetched=to_date(kev.fetched_at),
+    )
 
     for warning in (kev.warning, epss.warning):
         if warning:
@@ -213,8 +220,8 @@ def info() -> None:
         table.add_column(column)
     dates: dict[str, str] = {}  # what the attribution line says about each feed
     for label, name, loader in (
-        ("CISA KEV", kev_feed.CACHE_NAME, lambda: load_kev(offline=True)),
-        ("EPSS", epss_feed.CACHE_NAME, lambda: load_epss(only=(), offline=True)),
+        ("CISA KEV", kev_feed.CACHE_NAME, lambda: load_kev(offline=True, now=_now())),
+        ("EPSS", epss_feed.CACHE_NAME, lambda: load_epss(only=(), offline=True, now=_now())),
     ):
         entry = cached_file(name)
         if entry is None:
@@ -272,10 +279,11 @@ def _download_notice() -> Callable[[], None]:
 
 def _load_feeds(*, offline: bool, only: set[str]) -> tuple[KevCatalog, EpssScores]:
     notify = _download_notice()
+    now = _now()  # one clock for the cache and for the freshness lines
     try:
         return (
-            load_kev(offline=offline, on_download=notify),
-            load_epss(only=only, offline=offline, on_download=notify),
+            load_kev(offline=offline, on_download=notify, now=now),
+            load_epss(only=only, offline=offline, on_download=notify, now=now),
         )
     except FeedError as exc:
         _fail(str(exc))

@@ -346,7 +346,14 @@ def to_json(
 ) -> str:
     now = now or datetime.now(UTC)
     if freshness is None:  # no scan date known: the feed dates are still reported
-        freshness = assess(None, to_date(epss.score_date), to_date(kev.date_released), now)
+        freshness = assess(
+            None,
+            to_date(epss.score_date),
+            to_date(kev.date_released),
+            now,
+            epss_fetched=to_date(epss.fetched_at),
+            kev_fetched=to_date(kev.fetched_at),
+        )
     document = {
         "generated_at": _iso(now),
         "summary": {
@@ -361,6 +368,8 @@ def to_json(
                 "scan_date": _iso_day(freshness.scan_date),
                 "epss_date": _iso_day(freshness.epss_date),
                 "kev_date": _iso_day(freshness.kev_date),
+                "epss_fetched": _iso_day(freshness.epss_fetched),
+                "kev_fetched": _iso_day(freshness.kev_fetched),
                 "warnings": [w.text for w in freshness.warnings],
             },
             "sources": sources(kev, epss),
