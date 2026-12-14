@@ -1,0 +1,144 @@
+<?xml version="1.0" ?>
+<!--
+  SYNTHETIC SAMPLE, NOT A REAL SCAN.
+  Hand-written for PatchFirst tests and documentation. Every host, address, plugin id and
+  description below is invented; only the CVE ids are real public identifiers.
+  Addresses are from the documentation range 192.0.2.0/24 (RFC 5737).
+  The scan dates are fixed on purpose: tests inject their own "today".
+-->
+<NessusClientData_v2>
+  <Policy><policyName>Synthetic profile of an old, deliberately vulnerable Linux server</policyName></Policy>
+  <Report name="synthetic-sample">
+
+    <ReportHost name="192.0.2.50">
+      <HostProperties>
+        <tag name="HOST_START">Mon Dec  7 11:00:00 2026</tag>
+        <tag name="HOST_END">Mon Dec  7 11:45:00 2026</tag>
+        <tag name="host-ip">192.0.2.50</tag>
+        <tag name="operating-system">Linux, Ubuntu 8.04 (synthetic)</tag>
+      </HostProperties>
+
+      <ReportItem port="21" svc_name="ftp" protocol="tcp" severity="4" pluginID="990001" pluginName="FTP daemon 2.3.4 ships with a backdoor (remote command execution)" pluginFamily="Synthetic">
+        <cvss_base_score>10.0</cvss_base_score>
+        <cvss3_base_score>9.8</cvss3_base_score>
+        <cve>CVE-2011-2523</cve>
+        <description>The FTP service identifies as a release that was distributed with a hidden command shell.</description>
+        <solution>Replace the FTP daemon with a current, trusted release.</solution>
+      </ReportItem>
+      <ReportItem port="445" svc_name="cifs" protocol="tcp" severity="4" pluginID="990002" pluginName="Samba usermap script allows remote command execution" pluginFamily="Synthetic">
+        <cvss_base_score>6.0</cvss_base_score>
+        <cve>CVE-2007-2447</cve>
+        <description>An old Samba release passes user names to a shell without cleaning them.</description>
+        <solution>Upgrade Samba to a supported release.</solution>
+      </ReportItem>
+      <ReportItem port="139" svc_name="smb" protocol="tcp" severity="4" pluginID="990003" pluginName="Older Samba 3.0.x lets a client inject shell metacharacters" pluginFamily="Synthetic">
+        <cvss_base_score>6.0</cvss_base_score>
+        <cve>CVE-2007-2447</cve>
+        <description>Second detection of the same flaw, reported by a different synthetic check on another port.</description>
+        <solution>Upgrade Samba to a supported release.</solution>
+      </ReportItem>
+      <ReportItem port="6667" svc_name="irc" protocol="tcp" severity="4" pluginID="990004" pluginName="IRC server build contains a backdoor command" pluginFamily="Synthetic">
+        <cvss_base_score>7.5</cvss_base_score>
+        <cve>CVE-2010-2075</cve>
+        <description>The chat server answers a special trigger string by running a command.</description>
+        <solution>Reinstall the IRC server from a verified source.</solution>
+      </ReportItem>
+      <ReportItem port="3632" svc_name="distccd" protocol="tcp" severity="4" pluginID="990005" pluginName="distcc daemon accepts unauthenticated remote commands" pluginFamily="Synthetic">
+        <cvss_base_score>9.3</cvss_base_score>
+        <cve>CVE-2004-2687</cve>
+        <description>The compile helper service runs jobs for any client that can reach the port.</description>
+        <solution>Disable the service or restrict it to trusted build hosts.</solution>
+      </ReportItem>
+      <ReportItem port="8009" svc_name="ajp13" protocol="tcp" severity="4" pluginID="990006" pluginName="Tomcat AJP connector exposes files and accepts injected requests (Ghostcat)" pluginFamily="Synthetic">
+        <cvss_base_score>7.5</cvss_base_score>
+        <cvss3_base_score>9.8</cvss3_base_score>
+        <cve>CVE-2020-1938</cve>
+        <description>The AJP port trusts request attributes sent by any client.</description>
+        <solution>Upgrade Tomcat or disable the AJP connector.</solution>
+      </ReportItem>
+      <ReportItem port="80" svc_name="www" protocol="tcp" severity="4" pluginID="990007" pluginName="PHP running as CGI passes query-string options to the interpreter" pluginFamily="Synthetic">
+        <cvss_base_score>7.5</cvss_base_score>
+        <cve>CVE-2012-1823</cve>
+        <cve>CVE-2012-2311</cve>
+        <description>A query string starting with a dash is handled as interpreter options.</description>
+        <solution>Upgrade PHP or stop running it through CGI.</solution>
+      </ReportItem>
+      <ReportItem port="0" svc_name="general" protocol="tcp" severity="4" pluginID="990008" pluginName="Operating system is past end of life and no longer gets security updates" pluginFamily="Synthetic">
+        <cvss_base_score>10.0</cvss_base_score>
+        <description>The detected release was retired by its vendor years ago.</description>
+        <solution>Migrate the services to a supported operating system.</solution>
+      </ReportItem>
+      <ReportItem port="80" svc_name="www" protocol="tcp" severity="3" pluginID="990009" pluginName="Apache 2.2.x range header handling can exhaust memory (denial of service)" pluginFamily="Synthetic">
+        <cvss_base_score>7.8</cvss_base_score>
+        <cve>CVE-2011-3192</cve>
+        <description>Many overlapping byte ranges in one request make the server allocate large buffers.</description>
+        <solution>Upgrade Apache HTTP Server.</solution>
+      </ReportItem>
+      <ReportItem port="5432" svc_name="postgresql" protocol="tcp" severity="3" pluginID="990010" pluginName="PostgreSQL accepts a well-known default password" pluginFamily="Synthetic">
+        <cvss_base_score>7.5</cvss_base_score>
+        <description>A login with the vendor default credentials succeeded.</description>
+        <solution>Set a strong password and restrict network access to the database.</solution>
+      </ReportItem>
+      <ReportItem port="443" svc_name="www" protocol="tcp" severity="2" pluginID="990015" pluginName="Web server still accepts the obsolete SSL 3.0 protocol (downgrade attack)" pluginFamily="Synthetic">
+        <cvss_base_score>4.3</cvss_base_score>
+        <cvss3_base_score>5.9</cvss3_base_score>
+        <cve>CVE-2014-3566</cve>
+        <description>The HTTPS service completes a handshake with a protocol version that is long retired.</description>
+        <solution>Disable SSL 3.0 and offer only current TLS versions.</solution>
+      </ReportItem>
+      <ReportItem port="25" svc_name="smtp" protocol="tcp" severity="2" pluginID="990016" pluginName="Mail server offers export-grade cipher suites" pluginFamily="Synthetic">
+        <cvss_base_score>4.3</cvss_base_score>
+        <cvss3_base_score>5.9</cvss3_base_score>
+        <cve>CVE-2015-4000</cve>
+        <description>The mail service lists deliberately weakened ciphers that can be forced during a handshake.</description>
+        <solution>Remove export-grade and anonymous cipher suites from the TLS configuration.</solution>
+      </ReportItem>
+      <ReportItem port="443" svc_name="www" protocol="tcp" severity="2" pluginID="990017" pluginName="Web server still negotiates TLS 1.0 and TLS 1.1" pluginFamily="Synthetic">
+        <cvss_base_score>4.3</cvss_base_score>
+        <cve>CVE-2015-0204</cve>
+        <description>Older TLS versions remain enabled next to the current ones.</description>
+        <solution>Disable TLS 1.0 and 1.1 once clients no longer need them.</solution>
+      </ReportItem>
+      <ReportItem port="22" svc_name="ssh" protocol="tcp" severity="2" pluginID="990011" pluginName="SSH server offers weak cipher algorithms" pluginFamily="Synthetic">
+        <cvss_base_score>2.6</cvss_base_score>
+        <description>Legacy ciphers are enabled alongside modern ones.</description>
+        <solution>Disable the legacy ciphers in the SSH server configuration.</solution>
+      </ReportItem>
+      <ReportItem port="0" svc_name="general" protocol="icmp" severity="1" pluginID="990012" pluginName="Host answers ICMP timestamp requests" pluginFamily="Synthetic">
+        <cvss_base_score>0.0</cvss_base_score>
+        <cve>CVE-1999-0524</cve>
+        <description>The host reveals its clock to anyone who asks.</description>
+        <solution>Filter ICMP timestamp requests at the firewall.</solution>
+      </ReportItem>
+      <ReportItem port="0" svc_name="general" protocol="tcp" severity="0" pluginID="990013" pluginName="Operating system fingerprint" pluginFamily="Synthetic">
+        <description>Informational: the host looks like an old Linux release.</description>
+      </ReportItem>
+      <ReportItem port="22" svc_name="ssh" protocol="tcp" severity="0" pluginID="990014" pluginName="SSH banner" pluginFamily="Synthetic">
+        <description>Informational: the SSH service reported its version string.</description>
+      </ReportItem>
+    </ReportHost>
+
+    <ReportHost name="192.0.2.60">
+      <HostProperties>
+        <tag name="HOST_START">Mon Dec  7 11:05:00 2026</tag>
+        <tag name="HOST_END">Mon Dec  7 11:30:00 2026</tag>
+        <tag name="host-ip">192.0.2.60</tag>
+        <tag name="operating-system">Linux, Ubuntu 8.04 (synthetic)</tag>
+      </HostProperties>
+
+      <ReportItem port="80" svc_name="www" protocol="tcp" severity="4" pluginID="990007" pluginName="PHP running as CGI passes query-string options to the interpreter" pluginFamily="Synthetic">
+        <cvss_base_score>7.5</cvss_base_score>
+        <cve>CVE-2012-1823</cve>
+        <description>A query string starting with a dash is handled as interpreter options.</description>
+        <solution>Upgrade PHP or stop running it through CGI.</solution>
+      </ReportItem>
+      <ReportItem port="3632" svc_name="distccd" protocol="tcp" severity="4" pluginID="990005" pluginName="distcc daemon accepts unauthenticated remote commands" pluginFamily="Synthetic">
+        <cvss_base_score>9.3</cvss_base_score>
+        <cve>CVE-2004-2687</cve>
+        <description>The compile helper service runs jobs for any client that can reach the port.</description>
+        <solution>Disable the service or restrict it to trusted build hosts.</solution>
+      </ReportItem>
+    </ReportHost>
+
+  </Report>
+</NessusClientData_v2>

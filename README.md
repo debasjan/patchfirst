@@ -160,40 +160,42 @@ hidden:
 
 ### Example
 
-Output on the synthetic files in `tests/fixtures/` (fake hosts, invented EPSS values), with
-`192.0.2.10` marked as internet-facing and `--top 6` (ranks 3 and 4 are left out here to keep it short).
-Rank 1 is a KEV finding on an exposed host (tier 1), rank 2 shows a TCP and a UDP port merged into one
-finding, and rank 6 is a finding without a CVE that the scanner rates critical (tier 3):
+Output on `tests/fixtures/synthetic_ms2_like.nessus` (a synthetic scan: invented hosts from the
+documentation range, real public CVE IDs), run on 2026-12-14 with that day's public KEV and EPSS
+feeds, with `192.0.2.50` marked as internet-facing (`--exposed`) and `--top 8`. EPSS values change daily,
+so your numbers will differ. Ranks 1 and 2 are KEV findings on an exposed host (tier 1) and rank 3 is the
+same flaw on a host that is not marked exposed (tier 2). In tier 3 the FTP backdoor (CVSS 9.8, EPSS 98%)
+stays above three TLS findings with a CVSS of 4.3 to 5.9, although their EPSS is higher: inside tier 3
+the EPSS is first rounded down to a 10-point bucket, and within a bucket the CVSS decides:
 
 ```
-13 findings → 11 unique → 4 in KEV → top 6 shown
-3 informational findings hidden (use --include-info)
+19 findings → 18 unique → 3 in KEV → top 8 shown
+2 informational findings hidden (use --include-info)
 
- #   Tier   CVE                   Title                 Host                 CVSS   EPSS   KEV   Why
- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- 1      1   CVE-2021-44228        Apache Log4j 2.x      192.0.2.10:8080      10.0    94%   yes   In CISA KEV since
-                                  RCE (Log4Shell)                                                2021-12-10 (known
-                                                                                                 ransomware use), EPSS
-                                                                                                 94%, host marked
-                                                                                                 internet-facing.
- 2      2   CVE-2019-0708         Remote Desktop RCE    192.0.2.20:3389,     10.0    94%   yes   In CISA KEV since
-                                  (BlueKeep, UDP        3389/udp                                 2021-11-03, EPSS 94%.
-                                  transport)
- ...
- 5      3   CVE-2023-38408 (+1)   OpenSSH multiple      192.0.2.10:22         9.8    12%   -     Not in CISA KEV, EPSS
-                                  vulnerabilities                                                12% (at or above the
-                                                                                                 10% threshold), host
-                                                                                                 marked
-                                                                                                 internet-facing.
-                                                                                                 Worst of 2 CVEs
-                                                                                                 (CVE-2023-38408).
- 6      3   no CVE                Unsupported Windows   192.0.2.20           10.0      -   -     No CVE, but the
-                                  OS (remote)                                                    scanner rates it
-                                                                                                 critical (e.g.
-                                                                                                 unsupported OS or
-                                                                                                 default credentials).
+ #  Tier  CVE                 Title                                           Host             CVSS  EPSS  KEV  Why
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1     1  CVE-2012-1823 (+1)  PHP running as CGI passes query-string options  192.0.2.50:80     7.5  100%  yes  In CISA KEV since 2022-03-25, EPSS 100%, host
+                              to the interpreter                                                                marked internet-facing. Worst of 2 CVEs
+                                                                                                                (CVE-2012-1823).
+ 2     1  CVE-2020-1938       Tomcat AJP connector exposes files and accepts  192.0.2.50:8009   9.8   99%  yes  In CISA KEV since 2022-03-03, EPSS 99%, host
+                              injected requests (Ghostcat)                                                      marked internet-facing.
+ 3     2  CVE-2012-1823       PHP running as CGI passes query-string options  192.0.2.60:80     7.5  100%  yes  In CISA KEV since 2022-03-25, EPSS 100%.
+                              to the interpreter
+ 4     3  CVE-2011-2523       FTP daemon 2.3.4 ships with a backdoor (remote  192.0.2.50:21     9.8   98%  -    Not in CISA KEV, EPSS 98% (at or above the 10%
+                              command execution)                                                                threshold), host marked internet-facing.
+ 5     3  CVE-2011-3192       Apache 2.2.x range header handling can exhaust  192.0.2.50:80     7.8   92%  -    Not in CISA KEV, EPSS 92% (at or above the 10%
+                              memory (denial of service)                                                        threshold), host marked internet-facing.
+ 6     3  CVE-2014-3566       Web server still accepts the obsolete SSL 3.0   192.0.2.50:443    5.9  100%  -    Not in CISA KEV, EPSS 100% (at or above the 10%
+                              protocol (downgrade attack)                                                       threshold), host marked internet-facing.
+ 7     3  CVE-2015-4000       Mail server offers export-grade cipher suites   192.0.2.50:25     5.9  100%  -    Not in CISA KEV, EPSS 100% (at or above the 10%
+                                                                                                                threshold), host marked internet-facing.
+ 8     3  CVE-2015-0204       Web server still negotiates TLS 1.0 and TLS     192.0.2.50:443    4.3   94%  -    Not in CISA KEV, EPSS 94% (at or above the 10%
+                              1.1                                                                               threshold), host marked internet-facing.
 
-Data: CISA KEV (2026-12-01), EPSS by FIRST.org (2026-12-09) – see https://www.first.org/epss
+Scan: 2026-12-07 (7 days ago)
+EPSS: fetched 2026-12-14 (today), scores for 2026-12-13
+KEV:  fetched 2026-12-14 (today), catalog released 2026-12-11
+Data: CISA KEV (2026-12-11), EPSS by FIRST.org (2026-12-13) – see https://www.first.org/epss
 ```
 
 ### How fresh is the data? (the Scan / EPSS / KEV lines)
