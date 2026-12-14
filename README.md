@@ -295,6 +295,9 @@ stripped and CSV cells that a spreadsheet could read as a formula are prefixed w
 - **An empty report is not an error.** A scan file that parses but contains no findings prints
   `Note: No findings found in <file>.` and exits with code 0. In a script, check the output as well as the
   exit code. A file that is not a supported scan at all exits with code 1.
+- **EPSS ordering can favour protocol weaknesses.** The ranking follows EPSS (in 10-point buckets), so a
+  weakness in an old protocol (SSL 3.0, say) can be placed above a remote-code-execution flaw with a
+  slightly lower EPSS.
 - **Network error messages come from your operating system** and appear in its language (for example a
   refused connection on a localised Windows).
 - **Large files.** Scans are read as a stream, but every finding is kept in memory while ranking. One
