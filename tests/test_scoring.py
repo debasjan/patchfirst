@@ -7,7 +7,7 @@ from patchfirst.feeds.epss import EpssScore, EpssScores, parse_epss
 from patchfirst.feeds.kev import KevCatalog, KevEntry, parse_kev
 from patchfirst.models import Finding
 from patchfirst.parsers import parse_scan
-from patchfirst.scoring import Thresholds, rank_findings
+from patchfirst.scoring import Thresholds, _epss_bucket, rank_findings
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -197,6 +197,111 @@ def test_sorted_by_epss_then_cvss_then_exposure():
     ]
     result = rank_findings(findings, kev, epss)
     assert [r.finding.host for r in result] == ["b", "c", "a", "d"]
+
+
+def _hosts_by_rank(findings, **epss):
+    return [r.finding.host for r in rank_findings(findings, _kev(), _epss(**epss))]
+
+
+def test_tier_3_sorts_by_epss_bucket_then_cvss_then_raw_epss():
+    findings = [
+        _finding(["CVE-2020-0001"], host="old-protocol", cvss=5.9),  # 99.9%: bucket 9
+        _finding(["CVE-2020-0002"], host="backdoor", cvss=9.8),  # 97.7%: bucket 9, higher CVSS
+        _finding(["CVE-2020-0003"], host="same-bucket-same-cvss-lower", cvss=5.9),  # 91%
+        _finding(["CVE-2020-0004"], host="lower-bucket", cvss=9.9),  # 88%: bucket 8
+        _finding(["CVE-2020-0005"], host="bucket-5", cvss=4.0),  # 50.8%
+    ]
+    order = _hosts_by_rank(
+        findings,
+        CVE_2020_0001=0.99999,
+        CVE_2020_0002=0.977,
+        CVE_2020_0003=0.91,
+        CVE_2020_0004=0.88,
+        CVE_2020_0005=0.508,
+    )
+    # Within bucket 9: CVSS 9.8 first, then the two 5.9s by raw EPSS. A lower bucket never wins.
+    assert order == [
+        "backdoor",
+        "old-protocol",
+        "same-bucket-same-cvss-lower",
+        "lower-bucket",
+        "bucket-5",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("epss", "bucket"),
+    [
+        (None, -1),
+        (0.0, 0),
+        (0.099, 0),
+        (0.10, 1),
+        (0.1999, 1),
+        (0.2, 2),
+        (0.3, 3),  # float noise must not push 30% into bucket 2
+        (0.7, 7),
+        (0.899999, 8),
+        (0.9, 9),
+        (0.99999, 9),
+        (1.0, 9),  # a perfect score shares the top bucket
+    ],
+)
+def test_epss_bucket_rounds_down_to_ten_percentage_points(epss, bucket):
+    assert _epss_bucket(epss) == bucket
+
+
+def test_bucket_edges_decide_between_otherwise_equal_findings():
+    findings = [
+        _finding(["CVE-2020-0001"], host="just-below", cvss=9.0),  # 29.9%: bucket 2
+        _finding(["CVE-2020-0002"], host="at-edge", cvss=4.0),  # 30%: bucket 3, wins on bucket
+    ]
+    assert _hosts_by_rank(findings, CVE_2020_0001=0.299, CVE_2020_0002=0.3) == [
+        "at-edge",
+        "just-below",
+    ]
+
+
+def test_tier_3_critical_without_cve_still_comes_last():
+    findings = [
+        _finding([], host="crit", severity="critical", cvss=10.0),
+        _finding(["CVE-2020-0001"], host="barely", cvss=4.0),  # EPSS 10%: lowest tier 3 bucket
+    ]
+    assert _hosts_by_rank(findings, CVE_2020_0001=0.10) == ["barely", "crit"]
+
+
+def test_tiers_1_2_and_4_still_sort_by_raw_epss_before_cvss():
+    # In tier 3 a lower CVSS loses to a higher one inside a bucket; the other tiers are unchanged
+    # and put the higher EPSS first whatever the CVSS.
+    kev = _kev(_kev_entry("CVE-2020-0001"), _kev_entry("CVE-2020-0002"))
+    epss = _epss(CVE_2020_0001=0.95, CVE_2020_0002=0.91, CVE_2020_0003=0.09, CVE_2020_0004=0.05)
+    findings = [
+        _finding(["CVE-2020-0002"], host="kev-b", cvss=9.8),
+        _finding(["CVE-2020-0001"], host="kev-a", cvss=5.0),
+        _finding(["CVE-2020-0004"], host="low-b", cvss=9.0),
+        _finding(["CVE-2020-0003"], host="low-a", cvss=2.0),
+    ]
+    result = rank_findings(findings, kev, epss, exposed_hosts=["kev-a", "kev-b"])
+    assert [(r.finding.host, r.tier) for r in result] == [
+        ("kev-a", 1),
+        ("kev-b", 1),
+        ("low-a", 4),
+        ("low-b", 4),
+    ]
+    result = rank_findings(findings, kev, epss)
+    assert [(r.finding.host, r.tier) for r in result] == [
+        ("kev-a", 2),
+        ("kev-b", 2),
+        ("low-a", 4),
+        ("low-b", 4),
+    ]
+
+
+def test_ordering_does_not_change_the_score_or_the_tier():
+    findings = [_finding(["CVE-2020-0001"], cvss=9.8), _finding(["CVE-2020-0002"], cvss=5.9)]
+    result = rank_findings(findings, _kev(), _epss(CVE_2020_0001=0.977, CVE_2020_0002=0.99999))
+    assert [r.tier for r in result] == [3, 3]
+    # The score field is unchanged: (5 - tier) * 1000 + EPSS in percent.
+    assert sorted(r.score for r in result) == [2097.7, 2099.999]
 
 
 def test_no_cve_findings_rank_by_severity_after_cve_findings_in_tier_4():

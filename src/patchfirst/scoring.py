@@ -13,6 +13,9 @@ they should not crowd out real problems, so a high EPSS alone does not make tier
 
 Findings without a CVE have no KEV/EPSS data, yet some of the worst problems (unsupported OS,
 default credentials, open shares) never get a CVE, so a critical one is not buried in tier 4.
+Inside tiers 1, 2 and 4 results are sorted by EPSS, then CVSS. Tier 3 sorts by EPSS bucket (EPSS
+rounded down to 10 percentage points), then CVSS, then the raw EPSS, so that a 97.7% backdoor with
+CVSS 9.8 is not placed below a 99.9% protocol-version finding with CVSS 5.9.
 Every result carries a human-readable `reason`. All tunable numbers live in Thresholds.
 """
 
@@ -236,13 +239,30 @@ def _enrich(
     )
 
 
+def _epss_bucket(epss: float | None) -> int:
+    """EPSS rounded down to 10 percentage points: 0.97 -> 9, 0.5 -> 5. -1 when there is no score.
+
+    Computed on whole percent so that 0.3 lands in bucket 3 whatever float noise says.
+    """
+    if epss is None:
+        return -1
+    return min(int(round(epss * 100, 6) // 10), 9)
+
+
 def _sort_key(item: Enriched) -> tuple:
-    # Most urgent first: tier, then EPSS (via score), CVSS, exposure, scanner severity.
+    # Most urgent first: tier, then EPSS, CVSS, exposure, scanner severity.
     # Host and CVE make the order fully deterministic.
+    cvss = -(item.finding.cvss if item.finding.cvss is not None else -1.0)
+    if item.tier == TIER_EPSS:
+        # Tier 3 is the long middle of the list, where EPSS values like 99.9% and 97.7% are
+        # statistical noise next to a CVSS 9.8 vs 5.9. So: EPSS bucket, then CVSS, then raw EPSS.
+        # No-CVE criticals have no EPSS (bucket -1) and still come last.
+        lead = (-_epss_bucket(item.epss), cvss, -(item.epss or 0.0))
+    else:
+        lead = (-item.score, cvss, 0.0)
     return (
         item.tier,
-        -item.score,
-        -(item.finding.cvss if item.finding.cvss is not None else -1.0),
+        *lead,
         not item.exposed,
         -_severity_rank(item.finding.scanner_severity),
         item.finding.host,

@@ -265,7 +265,9 @@ The thresholds (0.10, 4.0, medium) are configurable in `scoring.Thresholds`.
   low, and they should not push real problems out of a top 10. A finding with EPSS ≥ 0.10 but a CVSS below
   4.0 (or, without a CVSS score, a scanner severity of low or info) is tier 4, and its *Why* column says so:
   `EPSS 29%, but the scanner rates it low (often a generic CVE).`
-- Inside a tier: EPSS, then CVSS, then exposure, then scanner severity.
+- Inside a tier: EPSS, then CVSS, then exposure, then scanner severity. In tier 3 the EPSS is first rounded
+  down to a 10-point bucket (97.7% and 92% are both "90%+"), so within a bucket the higher CVSS comes first
+  and a 99.9% finding with CVSS 5.9 no longer outranks a 97.7% backdoor with CVSS 9.8.
 - A finding with several CVEs is ranked by its **worst** CVE (KEV first, then highest EPSS); all of its CVEs
   are listed.
 - Findings on the same host with the same worst CVE are merged (for example the same flaw reported by two
