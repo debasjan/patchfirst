@@ -34,7 +34,18 @@ and sorts inside each group by EPSS, CVSS and exposure. CVSS is still shown and 
 
 ## Install
 
-Requires Python 3.12 or newer and `git`. Not published on PyPI yet, so install from a checkout.
+Requires Python 3.12 or newer.
+
+**From PyPI** (installs the `patchfirst` command in its own environment, no activation needed):
+
+```
+pipx install patchfirst
+```
+
+If pipx warns that its bin directory is not on your PATH, run `pipx ensurepath` once and open a new
+terminal window. Without pipx, use `pip install patchfirst` inside a virtual environment.
+
+**From source** (also needs `git`), for development or to try the latest commit:
 
 **Windows (PowerShell):**
 
@@ -157,6 +168,10 @@ hidden:
 - In the JSON output, `summary.hidden_info` counts the informational findings hidden by default and
   `summary.hidden_below_min_severity` counts those hidden by `--min-severity`.
 - With `--min-severity`, informational findings are hidden even if `--include-info` is given.
+
+![PatchFirst ranking a synthetic scan: KEV findings first, then the highest-EPSS findings](https://raw.githubusercontent.com/debasjan/patchfirst/main/docs/example-output.png)
+
+*The data is synthetic; the Scan, EPSS and KEV dates depend on the day you run it.*
 
 ### Example
 
