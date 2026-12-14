@@ -1,3 +1,4 @@
 # Ship the tests and their synthetic fixtures in the sdist so they can run from it.
 graft tests
+include SECURITY.md
 global-exclude __pycache__ *.py[cod]
