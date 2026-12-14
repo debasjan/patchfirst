@@ -1,0 +1,45 @@
+# Changelog
+
+## 0.1.0 - 2026-12-XX
+
+First public release.
+
+### What it does
+- `patchfirst analyze <scan>` reads a Nessus v2 (`.nessus`) or OpenVAS/Greenbone XML report (format detected
+  from the file content, not the extension) and ranks the findings by real-world exploitation risk.
+- Ranking is tier-based and every result carries a human-readable reason:
+  1. in CISA KEV and the host is marked internet-facing,
+  2. in CISA KEV,
+  3. EPSS >= 0.10 and CVSS >= 4.0 (or no CVE, but the scanner rates it critical),
+  4. everything else.
+  Inside a tier the order is EPSS, then CVSS, then exposure, then scanner severity. In tier 3 the EPSS is
+  first rounded down to a 10-point bucket, so the CVSS decides inside a bucket.
+- If a report contains no CVE references at all, PatchFirst says so and ranks by scanner severity only.
+- Findings without a CVE are kept and ranked by scanner severity. The same CVE on the same host reported by
+  several plugins is merged. A finding with several CVEs is ranked by its worst one.
+- `--exposed hosts.txt` marks internet-facing hosts (names, IPs or CIDR networks).
+- Output as a `rich` table, CSV or JSON (`--format`, `--output`), with `--top`, `--include-info` and
+  `--min-severity`.
+- `patchfirst update` refreshes the EPSS and CISA KEV cache (24 h TTL); `patchfirst info` shows the cache
+  status and feed dates; `--offline` uses the cache only.
+- Freshness lines under the table (Scan / EPSS / KEV) with warnings: feeds are checked by download date
+  (more than 2 days old warns), a scan older than 7 days warns and older than 30 days says a rescan is
+  recommended. Also in the JSON output as `summary.freshness`.
+
+### Safety and privacy
+- The tool never scans anything. It only parses files and downloads the public EPSS and KEV feeds.
+- Scan files are treated as untrusted: parsed with `defusedxml` (no XXE, no entity expansion), streamed,
+  malformed files fail with a clean error, nothing from a file is evaluated. CSV cells that a spreadsheet
+  could read as a formula are neutralised.
+- No telemetry. Nothing leaves the machine except the two public feed downloads.
+
+### Known limitations
+- Ranking by EPSS can place a protocol weakness (old SSL/TLS) above a remote-code-execution flaw with a
+  slightly lower EPSS.
+- An empty report is not an error (exit code 0).
+- Every finding is kept in memory while ranking (illustration: 473 MB `.nessus`, 600,000 findings, about
+  20 s and 380 MB RAM).
+
+### Data sources
+CISA Known Exploited Vulnerabilities catalog (CC0 1.0) and EPSS by FIRST.org. See the README for terms and
+attribution.
