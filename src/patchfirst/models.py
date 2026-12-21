@@ -38,6 +38,8 @@ class Finding:
     source: Source = "nessus"
     # Other names this host has in the scan (IP address, FQDN), used to match --exposed entries.
     aliases: tuple[str, ...] = ()
+    # The scanner's remediation text ("" when it gives none), capped at MAX_SOLUTION_LEN.
+    solution: str = ""
 
     def host_names(self) -> frozenset[str]:
         """Every normalised name or address the scan knows this host by, `host` included."""

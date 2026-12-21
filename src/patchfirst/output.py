@@ -20,6 +20,7 @@ from rich.text import Text
 from patchfirst.feeds.epss import EPSS_URL, EpssScores
 from patchfirst.feeds.kev import KEV_URL, KevCatalog
 from patchfirst.freshness import Freshness, FreshnessLine, assess, to_date
+from patchfirst.grouping import FixGroup
 from patchfirst.models import Enriched, Finding
 
 CSV_COLUMNS = (
@@ -58,11 +59,14 @@ class Summary:
     hidden_below_min: int = 0
     min_severity: str | None = None
     warnings: tuple[str, ...] = ()  # about the report as a whole; they never change the ranking
+    fix_groups: int | None = None  # set with --group-by-fix: how many distinct fixes there are
 
     def line(self) -> str:
         parts = [f"{self.raw_findings:,} findings"]
         if self.unique_findings != self.raw_findings:
             parts.append(f"{self.unique_findings:,} unique")
+        if self.fix_groups is not None:
+            parts.append(f"{self.fix_groups:,} fixes")
         parts.append(f"{self.in_kev:,} in KEV")
         parts.append(f"top {self.shown:,} shown")
         return " → ".join(parts)
@@ -92,6 +96,7 @@ def summarize(
     hidden_below_min: int = 0,
     min_severity: str | None = None,
     warnings: tuple[str, ...] = (),
+    fix_groups: int | None = None,
 ) -> Summary:
     """`results` are the findings that passed the filters; hidden ones are only counted."""
     return Summary(
@@ -103,6 +108,7 @@ def summarize(
         hidden_below_min=hidden_below_min,
         min_severity=min_severity,
         warnings=warnings,
+        fix_groups=fix_groups,
     )
 
 
@@ -207,6 +213,45 @@ def render_table(results: list[Enriched]) -> Table:
             Text(clean(item.reason)),
         )
     return table
+
+
+NO_SOLUTION_LABEL = "(no remediation text)"
+_FIX_TEXT_LIMIT = 160  # the table shows the start of long remediation text; CSV/JSON have it all
+
+
+def render_fix_table(groups: list[FixGroup]) -> Table:
+    """One row per fix. Works at any width: the long columns fold instead of the layout changing."""
+    table = Table(box=box.SIMPLE_HEAD, header_style="bold", pad_edge=False, collapse_padding=True)
+    table.add_column("#", justify="right", no_wrap=True)
+    table.add_column("Tier", justify="right", no_wrap=True)
+    table.add_column("Fix", overflow="fold", min_width=16)
+    table.add_column("Hosts", justify="right", no_wrap=True)
+    table.add_column("CVEs", justify="right", no_wrap=True)
+    table.add_column("KEV", justify="right", no_wrap=True)
+    table.add_column("EPSS", justify="right", no_wrap=True)
+    table.add_column("Worst finding", overflow="fold", min_width=12)
+    for rank, group in enumerate(groups, start=1):
+        best = group.best
+        table.add_row(
+            str(rank),
+            Text(str(group.tier), style="bold red" if group.tier <= 2 else ""),
+            Text(_fix_label(group)),
+            str(len(group.hosts)),
+            str(len(group.cves)),
+            Text(
+                str(group.in_kev) if group.in_kev else "-", style="bold red" if group.in_kev else ""
+            ),
+            Text("-" if group.max_epss is None else _percent(group.max_epss)),
+            Text(clean(f"{_cve_label(best)}: {best.finding.title}")),
+        )
+    return table
+
+
+def _fix_label(group: FixGroup) -> str:
+    if group.key is None:
+        return f"{NO_SOLUTION_LABEL} {clean(group.best.finding.title)}"
+    text = clean(group.solution)
+    return text if len(text) <= _FIX_TEXT_LIMIT else text[: _FIX_TEXT_LIMIT - 1] + "…"
 
 
 NARROW_BELOW = 100  # terminals narrower than this get the two-line layout instead of the table
@@ -336,6 +381,42 @@ def to_csv(results: list[Enriched]) -> str:
     return buffer.getvalue()
 
 
+FIX_CSV_COLUMNS = (
+    "rank",
+    "tier",
+    "fix",
+    "has_solution",
+    "host_count",
+    "hosts",
+    "finding_count",
+    "cves",
+    "worst_cve",
+    "worst_title",
+    "max_cvss",
+    "max_epss",
+    "in_kev_count",
+    "reason",
+)
+_FIX_TEXT_COLUMNS = frozenset({"fix", "hosts", "cves", "worst_cve", "worst_title", "reason"})
+
+
+def to_fix_csv(groups: list[FixGroup]) -> str:
+    """One row per fix (--group-by-fix). Same CSV rules as to_csv, lists joined with "; "."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(FIX_CSV_COLUMNS)
+    for rank, group in enumerate(groups, start=1):
+        record = _fix_record(rank, group)
+        row = {
+            **record,
+            "host_count": len(group.hosts),
+            "finding_count": len(group.items),
+            "in_kev_count": group.in_kev,
+        }
+        writer.writerow([_csv_cell(col, row[col], _FIX_TEXT_COLUMNS) for col in FIX_CSV_COLUMNS])
+    return buffer.getvalue()
+
+
 def to_json(
     results: list[Enriched],
     summary: Summary,
@@ -343,7 +424,9 @@ def to_json(
     epss: EpssScores,
     now: datetime | None = None,
     freshness: Freshness | None = None,
+    groups: list[FixGroup] | None = None,
 ) -> str:
+    """The JSON document. With `groups` (--group-by-fix) it lists "fixes" instead of "results"."""
     now = now or datetime.now(UTC)
     if freshness is None:  # no scan date known: the feed dates are still reported
         freshness = assess(
@@ -375,9 +458,34 @@ def to_json(
             "sources": sources(kev, epss),
         },
         "feeds": feed_metadata(kev, epss),
-        "results": [_record(rank, item) for rank, item in enumerate(results, start=1)],
     }
+    if groups is None:
+        document["results"] = [_record(rank, item) for rank, item in enumerate(results, start=1)]
+    else:
+        document["summary"]["fix_groups"] = summary.fix_groups
+        document["fixes"] = [_fix_record(rank, group) for rank, group in enumerate(groups, 1)]
     return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+
+
+def _fix_record(rank: int, group: FixGroup) -> dict:
+    best = group.best
+    return {
+        "rank": rank,
+        "tier": group.tier,
+        "fix": clean(group.solution) if group.key is not None else None,
+        "has_solution": group.key is not None,
+        "host_count": len(group.hosts),
+        "hosts": [clean(h) for h in group.hosts],
+        "finding_count": len(group.items),
+        "cves": [clean(c) for c in group.cves],
+        "worst_cve": best.cve,
+        "worst_title": clean(best.finding.title),
+        "max_cvss": group.max_cvss,
+        "max_epss": group.max_epss,
+        "in_kev_count": group.in_kev,
+        "reason": clean(best.reason),
+        "findings": [_record(n, item) for n, item in enumerate(group.items, start=1)],
+    }
 
 
 def _record(rank: int, item: Enriched) -> dict:
@@ -400,13 +508,14 @@ def _record(rank: int, item: Enriched) -> dict:
         "scanner_severity": f.scanner_severity,
         "scanner_id": clean(f.scanner_id),
         "source": f.source,
+        "solution": clean(f.solution) or None,
         "occurrences": item.occurrences,
         "score": item.score,
         "reason": clean(item.reason),
     }
 
 
-def _csv_cell(column: str, value: object) -> str:
+def _csv_cell(column: str, value: object, text_columns: frozenset[str] = _TEXT_COLUMNS) -> str:
     if value is None:
         return ""
     if isinstance(value, bool):
@@ -414,7 +523,7 @@ def _csv_cell(column: str, value: object) -> str:
     if isinstance(value, list):
         value = "; ".join(value)
     text = str(value)
-    if column in _TEXT_COLUMNS and text.startswith(_FORMULA_PREFIXES):
+    if column in text_columns and text.startswith(_FORMULA_PREFIXES):
         return "'" + text  # keep spreadsheets from evaluating scanner-supplied text
     return text
 

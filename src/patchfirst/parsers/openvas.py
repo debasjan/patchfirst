@@ -10,7 +10,13 @@ from pathlib import Path
 from xml.etree.ElementTree import Element
 
 from patchfirst.models import Finding, ScanParseError, ScanReport
-from patchfirst.parsers.common import clean_cves, parse_scan_date, stream_xml, to_score
+from patchfirst.parsers.common import (
+    clean_cves,
+    clean_solution,
+    parse_scan_date,
+    stream_xml,
+    to_score,
+)
 
 ROOT_TAGS = frozenset({"get_reports_response", "report"})
 
@@ -102,6 +108,8 @@ def _parse_result(result: Element) -> Finding | None:
         source="openvas",
         # The address is the host text; the hostname (if the scanner resolved one) is an alias.
         aliases=(hostname,) if hostname and hostname != host else (),
+        # <nvt><solution type="VendorFix|Workaround|Mitigation|WillNotFix|...">text</solution>
+        solution=clean_solution(nvt.findtext("solution")),
     )
 
 

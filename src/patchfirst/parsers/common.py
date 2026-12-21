@@ -1,6 +1,7 @@
 """Helpers shared by the scanner parsers."""
 
 import re
+import unicodedata
 from collections.abc import Iterable, Iterator
 from datetime import date, datetime
 from pathlib import Path
@@ -27,6 +28,18 @@ def stream_xml(path: Path) -> Iterator[tuple[str, Element]]:
         raise ScanParseError(f"Malformed XML: {exc}") from exc
     except DefusedXmlException as exc:
         raise ScanParseError(f"Refusing to parse file with unsafe XML construct: {exc}") from exc
+
+
+MAX_SOLUTION_LEN = 1000
+
+
+def clean_solution(value: str | None) -> str:
+    """Remediation text from a scan: control characters become spaces, ends trimmed, length capped.
+
+    The text is untrusted. It is only ever shown or compared, never interpreted.
+    """
+    text = "".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in value or "")
+    return text.strip()[:MAX_SOLUTION_LEN]
 
 
 def clean_cves(values: Iterable[str | None]) -> list[str]:

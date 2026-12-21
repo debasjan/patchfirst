@@ -28,6 +28,9 @@ CLAUDE.md
 *.xml
 !tests/fixtures/**
 
+# Design mockups (third-party CDN scripts, invented data); only extracted tokens go into the repo.
+docs/design/
+
 # Editors / OS
 .vscode/
 .idea/

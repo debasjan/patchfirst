@@ -20,6 +20,7 @@ from patchfirst.feeds.cache import cached_file, default_cache_dir
 from patchfirst.feeds.epss import EpssScores, load_epss
 from patchfirst.feeds.kev import KevCatalog, load_kev
 from patchfirst.freshness import Freshness, assess, to_date
+from patchfirst.grouping import FixGroup, group_by_fix
 from patchfirst.models import FeedError, ScanParseError
 from patchfirst.parsers import parse_scan_report
 from patchfirst.scoring import filter_by_severity, rank_findings
@@ -107,6 +108,14 @@ def analyze(
             "Tier 1-3 findings are never hidden.",
         ),
     ] = None,
+    group_by_fix_flag: Annotated[
+        bool,
+        typer.Option(
+            "--group-by-fix",
+            help="One row per fix (the scanner's remediation text) instead of per finding. "
+            "--top then counts fixes. Findings without remediation text stay separate.",
+        ),
+    ] = False,
     fmt: Annotated[
         OutputFormat, typer.Option("--format", "-f", help="Output format.")
     ] = OutputFormat.table,
@@ -143,15 +152,19 @@ def analyze(
         include_info=include_info,
         min_severity=min_severity.value if min_severity else None,
     )
-    shown = filtered.kept[:top]
+    # --group-by-fix: --top counts fixes, not findings, and every finding of a shown fix is kept.
+    all_groups = group_by_fix(filtered.kept) if group_by_fix_flag else None
+    groups = all_groups[:top] if all_groups is not None else None
+    shown = filtered.kept[:top] if groups is None else [i for g in groups for i in g.items]
     summary = output.summarize(
         len(findings),
         filtered.kept,
-        len(shown),
+        len(groups) if groups is not None else len(shown),
         hidden_info=filtered.hidden_info,
         hidden_below_min=filtered.hidden_below_min,
         min_severity=min_severity.value if min_severity else None,
         warnings=output.report_warnings(findings),
+        fix_groups=len(all_groups) if all_groups is not None else None,
     )
     now = _now()
     freshness = assess(
@@ -178,11 +191,11 @@ def analyze(
             err_console.print(Text(f"Warning: {w.text}", style=output.LEVEL_STYLE[w.level]))
 
     if fmt is OutputFormat.csv:
-        _emit(output.to_csv(shown), out)
+        _emit(output.to_csv(shown) if groups is None else output.to_fix_csv(groups), out)
     elif fmt is OutputFormat.json:
-        _emit(output.to_json(shown, summary, kev, epss, now, freshness), out)
+        _emit(output.to_json(shown, summary, kev, epss, now, freshness, groups), out)
     else:
-        _emit_table(shown, summary, kev, epss, out, freshness)
+        _emit_table(shown, summary, kev, epss, out, freshness, groups)
 
 
 @app.command()
@@ -347,13 +360,17 @@ def _emit_table(
     epss: EpssScores,
     out: Path | None,
     freshness: Freshness,
+    groups: list[FixGroup] | None = None,
 ) -> None:
     header = [
         Text(summary.line(), style="bold"),
         *(Text(note, style="yellow") for note in summary.notes()),
     ]
     # A file is always written at 160 columns, so only the terminal can get the narrow layout.
-    table = output.render_results(shown, 160 if out is not None else console.width)
+    if groups is not None:
+        table = output.render_fix_table(groups)
+    else:
+        table = output.render_results(shown, 160 if out is not None else console.width)
     # Under the table: warnings about the report, how old the data is, then the source credit.
     footer = [
         *(Text(text, style="yellow") for text in summary.warnings),

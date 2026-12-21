@@ -154,7 +154,12 @@ def _merge(first: Finding, other: Finding) -> Finding:
     scores = [s for s in (first.cvss, other.cvss) if s is not None]
     severity = max(first.scanner_severity, other.scanner_severity, key=_severity_rank)
     return replace(
-        first, cves=cves, cvss=max(scores) if scores else None, scanner_severity=severity
+        first,
+        cves=cves,
+        cvss=max(scores) if scores else None,
+        scanner_severity=severity,
+        # Plugins that report the same CVE can word the fix differently; the first text wins.
+        solution=first.solution or other.solution,
     )
 
 

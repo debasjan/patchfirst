@@ -9,7 +9,14 @@ from pathlib import Path
 from xml.etree.ElementTree import Element
 
 from patchfirst.models import Finding, ScanParseError, ScanReport
-from patchfirst.parsers.common import clean_cves, parse_ctime_date, stream_xml, to_int, to_score
+from patchfirst.parsers.common import (
+    clean_cves,
+    clean_solution,
+    parse_ctime_date,
+    stream_xml,
+    to_int,
+    to_score,
+)
 
 ROOT_TAG = "NessusClientData_v2"
 
@@ -77,6 +84,7 @@ def _parse_host(host: Element) -> list[Finding]:
                 scanner_severity=_SEVERITY.get((item.get("severity") or "").strip(), "info"),
                 source="nessus",
                 aliases=aliases,
+                solution=clean_solution(item.findtext("solution")),
             )
         )
     return findings

@@ -771,3 +771,106 @@ def test_info_attribution_line_without_a_cache(empty_cache_dir):
     assert result.output.rstrip("\n").splitlines()[-1] == (
         "Data: CISA KEV (not cached), EPSS by FIRST.org (not cached) – see https://www.first.org/epss"
     )
+
+
+# --- analyze: --group-by-fix -------------------------------------------------------------------
+
+_GROUPED_SCAN = """<?xml version="1.0"?>
+<NessusClientData_v2><Report name="t">
+{hosts}
+</Report></NessusClientData_v2>
+"""
+
+
+def _item_xml(plugin, name, cve, severity, solution):
+    cve_xml = f"<cve>{cve}</cve>" if cve else ""
+    sol_xml = f"<solution>{solution}</solution>" if solution is not None else ""
+    return (
+        f'<ReportItem port="80" protocol="tcp" severity="{severity}" pluginID="{plugin}" '
+        f'pluginName="{name}">{cve_xml}{sol_xml}</ReportItem>'
+    )
+
+
+@pytest.fixture
+def grouped_scan(tmp_path):
+    """Log4Shell on two hosts (one fix, worded slightly differently), EternalBlue, a CVE and a
+    no-CVE finding without remediation text, and a low-risk CVE with its own fix."""
+    log4j = "Upgrade Log4j to 2.17.1 or later."
+    host_a = "".join(
+        [
+            _item_xml(1, "Log4Shell", "CVE-2021-44228", 4, log4j),
+            _item_xml(2, "EternalBlue", "CVE-2017-0144", 4, "Apply MS17-010."),
+            _item_xml(3, "Default password", None, 4, "n/a"),
+            _item_xml(4, "Old SSH", "CVE-2023-38408", 3, None),
+        ]
+    )
+    host_b = _item_xml(1, "Log4Shell", "CVE-2021-44228", 4, "upgrade  log4j to 2.17.1 or later")
+    path = tmp_path / "grouped.nessus"
+    path.write_text(
+        _GROUPED_SCAN.format(
+            hosts=f'<ReportHost name="192.0.2.10">{host_a}</ReportHost>'
+            f'<ReportHost name="192.0.2.11">{host_b}</ReportHost>'
+        ),
+        encoding="utf-8",
+    )
+    return str(path)
+
+
+def test_group_by_fix_json(cache_dir, grouped_scan):
+    result = runner.invoke(app, ["analyze", grouped_scan, "--group-by-fix", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert "results" not in data
+    assert data["summary"]["fix_groups"] == 4
+    fixes = data["fixes"]
+    assert [f["rank"] for f in fixes] == [1, 2, 3, 4]
+    log4j = fixes[0]
+    assert log4j["fix"] == "Upgrade Log4j to 2.17.1 or later."
+    assert log4j["hosts"] == ["192.0.2.10", "192.0.2.11"]
+    assert log4j["finding_count"] == 2 and log4j["tier"] == 2
+    # the groups come out most urgent first
+    assert [f["tier"] for f in fixes] == sorted(f["tier"] for f in fixes)
+    # the finding without a solution is its own group and says so
+    assert [f["has_solution"] for f in fixes].count(False) == 2
+
+
+def test_group_by_fix_csv_and_top_counts_fixes(cache_dir, grouped_scan):
+    result = runner.invoke(
+        app, ["analyze", grouped_scan, "--group-by-fix", "--format", "csv", "--top", "2"]
+    )
+    assert result.exit_code == 0, result.output
+    rows = _csv_rows(result.stdout)
+    assert len(rows) == 2
+    assert rows[0]["host_count"] == "2"
+
+
+def test_group_by_fix_table_summary_line_and_rows(cache_dir, grouped_scan):
+    result = runner.invoke(app, ["analyze", grouped_scan, "--group-by-fix"], env=WIDE)
+    assert result.exit_code == 0, result.output
+    assert "5 findings → 4 fixes → 3 in KEV" in result.stdout
+    assert "Upgrade Log4j to 2.17.1 or later." in result.stdout
+    assert "(no remediation text) Default password" in result.stdout
+
+
+def test_group_by_fix_table_works_on_a_narrow_terminal(cache_dir, grouped_scan):
+    result = runner.invoke(app, ["analyze", grouped_scan, "--group-by-fix"], env={"COLUMNS": "70"})
+    assert result.exit_code == 0, result.output
+    assert "Log4j" in result.stdout
+
+
+def test_without_the_flag_nothing_is_grouped(cache_dir, grouped_scan):
+    result = runner.invoke(app, ["analyze", grouped_scan, "--format", "json"])
+    data = json.loads(result.stdout)
+    assert "fixes" not in data and "fix_groups" not in data["summary"]
+    assert len(data["results"]) == 5  # Log4Shell on two hosts is two findings
+    solutions = {r["host"]: r["solution"] for r in data["results"] if r["cve"] == "CVE-2021-44228"}
+    assert solutions["192.0.2.10"] == "Upgrade Log4j to 2.17.1 or later."
+
+
+def test_group_by_fix_to_file(cache_dir, grouped_scan, tmp_path):
+    out = tmp_path / "fixes.csv"
+    result = runner.invoke(
+        app, ["analyze", grouped_scan, "--group-by-fix", "--format", "csv", "--output", str(out)]
+    )
+    assert result.exit_code == 0, result.output
+    assert out.read_text(encoding="utf-8").startswith("rank,tier,fix,")

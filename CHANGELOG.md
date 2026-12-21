@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `patchfirst analyze --group-by-fix`: one row per fix instead of per finding. Findings are grouped by the
+  scanner's remediation text (Nessus `solution`, OpenVAS `nvt/solution`), compared after ignoring case,
+  extra spaces and a final full stop. Rows are ordered by their most urgent finding and `--top` counts
+  fixes. Findings without remediation text are never merged. Works with table, CSV and JSON output.
+- JSON results have a `solution` field (without `--group-by-fix` nothing else changes).
+
 ## 0.1.0 - 2026-12-16
 
 First public release.

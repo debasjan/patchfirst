@@ -82,6 +82,7 @@ For development (tests and linting): `pip install -e ".[dev]"`.
 ```
 patchfirst analyze <scanfile> [--top 10] [--exposed hosts.txt] [--include-info]
                               [--min-severity low|medium|high|critical]
+                              [--group-by-fix]
                               [--format table|csv|json] [--output FILE] [--offline]
 patchfirst update      # refresh the EPSS + KEV cache
 patchfirst info        # show cache status and feed dates
@@ -148,6 +149,36 @@ whatever their spelling. NetBIOS names are not supported.
 
 PatchFirst never stops over this file. A line that is not a valid address, network or host name produces a
 warning with its line number and is skipped; entries that match no scanned host are reported as a warning.
+
+### One row per fix (`--group-by-fix`)
+
+"Which 10 things should I patch" is often fewer fixes than findings: one upgrade closes the same flaw on
+many hosts. With `--group-by-fix` findings that share the scanner's remediation text (Nessus `solution`,
+OpenVAS `nvt/solution`) become one row, ordered by the most urgent finding in the group. `--top` then
+counts fixes, and the summary line says how many there are:
+
+```
+19 findings → 18 unique → 14 fixes → 3 in KEV → top 3 shown
+
+ #  Tier  Fix                    Hosts  CVEs  KEV  EPSS  Worst finding
+ 1     2  Upgrade PHP or stop        2     2    2  100%  CVE-2012-1823 (+1): PHP running as CGI ...
+          running it through
+          CGI.
+ 2     2  Upgrade Tomcat or          1     1    1   99%  CVE-2020-1938: Tomcat AJP connector ...
+          disable the AJP connector.
+```
+
+- Matching is strict on purpose: the texts are compared after ignoring case, extra spaces and a final full
+  stop, nothing more. Two plugins that word the same fix differently give two rows; different fixes are
+  never merged.
+- A finding with no remediation text (empty, or "n/a") is never merged with anything. It is a row of its own
+  and the table shows its title after `(no remediation text)`.
+- The tier of a row is the best tier in it. The *Worst finding* column is that finding.
+- CSV has one row per fix (`rank, tier, fix, has_solution, host_count, hosts, finding_count, cves, ...`).
+  JSON has `fixes` instead of `results`; each fix lists its `findings` in full, and `summary.fix_groups` gives
+  the count. Without the flag, JSON results gain a `solution` field and nothing else changes.
+- The remediation text comes from the scan file, which is untrusted: it is cut at 1,000 characters, control
+  characters are replaced, and spreadsheet formulas in CSV are neutralised.
 
 ### Hiding noise: informational findings and `--min-severity`
 
@@ -313,6 +344,8 @@ stripped and CSV cells that a spreadsheet could read as a formula are prefixed w
 - **EPSS ordering can favour protocol weaknesses.** The ranking follows EPSS (in 10-point buckets), so a
   weakness in an old protocol (SSL 3.0, say) can be placed above a remote-code-execution flaw with a
   slightly lower EPSS.
+- **Grouping by fix is only as good as the scanner's text.** `--group-by-fix` compares remediation texts,
+  so a fix worded two ways shows up as two rows, and a scanner that gives no text gives no grouping.
 - **Network error messages come from your operating system** and appear in its language (for example a
   refused connection on a localised Windows).
 - **Large files.** Scans are read as a stream, but every finding is kept in memory while ranking. One
