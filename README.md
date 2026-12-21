@@ -158,15 +158,17 @@ OpenVAS `nvt/solution`) become one row, ordered by the most urgent finding in th
 counts fixes, and the summary line says how many there are:
 
 ```
-19 findings → 18 unique → 14 fixes → 3 in KEV → top 3 shown
+19 findings → 18 unique → 14 fixes → 3 in KEV → top 2 shown
 
- #  Tier  Fix                    Hosts  CVEs  KEV  EPSS  Worst finding
- 1     2  Upgrade PHP or stop        2     2    2  100%  CVE-2012-1823 (+1): PHP running as CGI ...
+ #  Tier  Fix                    Findings  Hosts  CVEs  KEV  EPSS  Worst finding
+ 1     2  Upgrade PHP or stop           2      2     2    2  100%  CVE-2012-1823 (+1): PHP running as CGI ...
           running it through
           CGI.
- 2     2  Upgrade Tomcat or          1     1    1   99%  CVE-2020-1938: Tomcat AJP connector ...
+ 2     2  Upgrade Tomcat or             1      1     1    1   99%  CVE-2020-1938: Tomcat AJP connector ...
           disable the AJP connector.
 ```
+
+*Findings* and *Hosts* say how many findings and hosts the one fix closes.
 
 - Matching is strict on purpose: the texts are compared after ignoring case, extra spaces and a final full
   stop, nothing more. Two plugins that word the same fix differently give two rows; different fixes are
@@ -174,7 +176,7 @@ counts fixes, and the summary line says how many there are:
 - A finding with no remediation text (empty, or "n/a") is never merged with anything. It is a row of its own
   and the table shows its title after `(no remediation text)`.
 - The tier of a row is the best tier in it. The *Worst finding* column is that finding.
-- CSV has one row per fix (`rank, tier, fix, has_solution, host_count, hosts, finding_count, cves, ...`).
+- CSV has one row per fix (`rank, tier, fix, has_solution, host_count, hosts, finding_count, cves, ...`; `finding_count` and `host_count` are the same numbers as the table's *Findings* and *Hosts*).
   JSON has `fixes` instead of `results`; each fix lists its `findings` in full, and `summary.fix_groups` gives
   the count. Without the flag, JSON results gain a `solution` field and nothing else changes.
 - The remediation text comes from the scan file, which is untrusted: it is cut at 1,000 characters, control

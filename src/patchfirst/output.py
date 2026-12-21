@@ -225,6 +225,7 @@ def render_fix_table(groups: list[FixGroup]) -> Table:
     table.add_column("#", justify="right", no_wrap=True)
     table.add_column("Tier", justify="right", no_wrap=True)
     table.add_column("Fix", overflow="fold", min_width=16)
+    table.add_column("Findings", justify="right", no_wrap=True)
     table.add_column("Hosts", justify="right", no_wrap=True)
     table.add_column("CVEs", justify="right", no_wrap=True)
     table.add_column("KEV", justify="right", no_wrap=True)
@@ -236,6 +237,7 @@ def render_fix_table(groups: list[FixGroup]) -> Table:
             str(rank),
             Text(str(group.tier), style="bold red" if group.tier <= 2 else ""),
             Text(_fix_label(group)),
+            str(len(group.items)),
             str(len(group.hosts)),
             str(len(group.cves)),
             Text(

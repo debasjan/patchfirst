@@ -874,3 +874,25 @@ def test_group_by_fix_to_file(cache_dir, grouped_scan, tmp_path):
     )
     assert result.exit_code == 0, result.output
     assert out.read_text(encoding="utf-8").startswith("rank,tier,fix,")
+
+
+def test_group_by_fix_table_shows_findings_and_hosts_per_fix(cache_dir, grouped_scan):
+    result = runner.invoke(app, ["analyze", grouped_scan, "--group-by-fix"], env=WIDE)
+    assert result.exit_code == 0, result.output
+    assert "Findings" in result.stdout and "Hosts" in result.stdout
+    log4j_row = next(line for line in result.stdout.splitlines() if "Upgrade Log4j" in line)
+    # Log4Shell is two findings on two hosts: "2" findings, "2" hosts, "1" CVE
+    tokens = log4j_row.split()
+    after_fix = tokens[tokens.index("later.") + 1 :]
+    assert after_fix[:3] == ["2", "2", "1"]  # findings, hosts, CVEs
+
+
+def test_group_by_fix_json_and_csv_count_findings_and_hosts(cache_dir, grouped_scan):
+    data = json.loads(
+        runner.invoke(app, ["analyze", grouped_scan, "--group-by-fix", "--format", "json"]).stdout
+    )
+    assert (data["fixes"][0]["finding_count"], data["fixes"][0]["host_count"]) == (2, 2)
+    rows = _csv_rows(
+        runner.invoke(app, ["analyze", grouped_scan, "--group-by-fix", "--format", "csv"]).stdout
+    )
+    assert (rows[0]["finding_count"], rows[0]["host_count"]) == ("2", "2")
