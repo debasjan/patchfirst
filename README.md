@@ -202,9 +202,9 @@ hidden:
   `summary.hidden_below_min_severity` counts those hidden by `--min-severity`.
 - With `--min-severity`, informational findings are hidden even if `--include-info` is given.
 
-![PatchFirst ranking a synthetic scan: KEV findings first, then the highest-EPSS findings](https://raw.githubusercontent.com/debasjan/patchfirst/main/docs/example-output.png)
+![PatchFirst with --group-by-fix on a synthetic scan: one row per fix, KEV findings first, then the highest-EPSS findings](https://raw.githubusercontent.com/debasjan/patchfirst/main/docs/example-output.png)
 
-*The data is synthetic; the Scan, EPSS and KEV dates depend on the day you run it.*
+*`patchfirst analyze synthetic_ms2_like.nessus --exposed exposed.txt --group-by-fix --top 5` at 100 columns. The data is synthetic; the Scan, EPSS and KEV dates depend on the day you run it.*
 
 ### Example
 
