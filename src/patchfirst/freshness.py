@@ -13,6 +13,7 @@ from typing import Literal
 FEED_WARN_DAYS = 2  # a feed older than this gets a yellow warning
 SCAN_WARN_DAYS = 7  # a scan older than this gets a yellow warning
 SCAN_CRITICAL_DAYS = 30  # ... and one older than this a red one: rescan
+IMPORT_SCAN_OLDER_THAN_FEEDS_DAYS = 14  # `import`: a scan this much older than the feeds warns
 # Naive scanner timestamps may be a day ahead of UTC without being wrong.
 FUTURE_TOLERANCE_DAYS = 1
 
@@ -43,6 +44,27 @@ class Freshness:
     warnings: tuple[FreshnessWarning, ...]
     epss_fetched: date | None = None  # when the cached copy was downloaded
     kev_fetched: date | None = None
+
+
+def scan_older_than_feeds(
+    scan_date: date | None, feed_date: date | None
+) -> FreshnessWarning | None:
+    """For `import`: the scan is much older than the feed data its tiers are computed from.
+
+    The feeds cannot be asked what they said on the scan day, so an import records today's EPSS
+    and KEV values. That is right for "what is urgent now" but not for "what was urgent then".
+    """
+    if scan_date is None or feed_date is None:
+        return None
+    gap = (feed_date - scan_date).days
+    if gap <= IMPORT_SCAN_OLDER_THAN_FEEDS_DAYS:
+        return None
+    return FreshnessWarning(
+        "warning",
+        f"The scan ({scan_date.isoformat()}) is {gap} days older than the threat feeds "
+        f"({feed_date.isoformat()}). Tiers are stored with the feed values from this import, "
+        "not those of the scan day.",
+    )
 
 
 def to_date(value: datetime | None) -> date | None:

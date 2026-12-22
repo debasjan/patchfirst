@@ -28,6 +28,11 @@ CLAUDE.md
 *.xml
 !tests/fixtures/**
 
+# The scan history database holds a network's hosts and findings; never commit one.
+*.db
+*.sqlite
+*.sqlite3
+
 # Design mockups (third-party CDN scripts, invented data); only extracted tokens go into the repo.
 docs/design/
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `patchfirst import <scanfile>`: stores a scan in a local SQLite history (hosts, aliases and one observation
+  per host and vulnerability, with the EPSS/KEV values of the import day). Importing the same file twice
+  changes nothing (SHA-256). `--incomplete` marks a cut-short scan. Warns when the scan is much older than the
+  feeds or has clearly fewer hosts than the previous complete scan.
+- `patchfirst scans`: lists the imported scans; `--mark-incomplete ID` and `--mark-complete ID` change the flag.
+- `patchfirst info` shows where the history is and how many scans it holds.
+- The history lives in the OS user-data directory; `PATCHFIRST_DATA_DIR` overrides it.
+
 ## 0.2.0 - 2026-12-21
 
 ### Added

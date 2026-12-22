@@ -89,7 +89,9 @@ patchfirst analyze <scanfile> [--top 10] [--exposed hosts.txt] [--include-info]
                               [--group-by-fix]
                               [--format table|csv|json] [--output FILE] [--offline]
 patchfirst update      # refresh the EPSS + KEV cache
-patchfirst info        # show cache status and feed dates
+patchfirst info        # show cache status, feed dates and the scan history
+patchfirst import <scanfile> [--exposed hosts.txt] [--incomplete] [--offline]
+patchfirst scans [--mark-incomplete ID | --mark-complete ID]
 ```
 
 ```powershell
@@ -185,6 +187,37 @@ counts fixes, and the summary line says how many there are:
   the count. Without the flag, JSON results gain a `solution` field and nothing else changes.
 - The remediation text comes from the scan file, which is untrusted: it is cut at 1,000 characters, control
   characters are replaced, and spreadsheet formulas in CSV are neutralised.
+
+### Keeping a history (`import`, `scans`)
+
+`patchfirst import <scanfile>` stores a scan in a local SQLite file, so that later scans can be compared
+with it. Nothing is shown or ranked; `analyze` works as before and does not touch the history.
+
+```powershell
+patchfirst import scan.nessus --exposed internet-facing.txt
+patchfirst scans
+```
+
+- **What is stored.** Per host and per vulnerability: what the scanner reported (title, ports, CVSS,
+  severity, remediation text) and what the feeds said *on the day of the import* (EPSS, KEV, tier, reason,
+  whether the host was in your `--exposed` file). The feeds cannot be asked what they said on the scan day,
+  so the import date is the only honest date; the scan carries both dates. A scanner result with several
+  CVEs is stored once per CVE, because the "worst" CVE can change as EPSS moves.
+- **Importing twice is harmless.** A file is recognised by its SHA-256, not by its name: the same file
+  again, or renamed, changes nothing. A re-exported report is a different file and a new scan.
+- **Hosts** are identified by the host name or IP the scan uses, in lower case without a trailing dot. Other
+  names the scan gives the host (IP address, FQDN) are stored as aliases, but hosts are never merged
+  automatically: the same machine named by IP in one scan and by name in another counts as two hosts.
+- **`--incomplete`** marks a scan that was cut short or covered only part of the network, so that it is never
+  used to conclude that a finding was fixed. Forgot it? `patchfirst scans --mark-incomplete ID` (and
+  `--mark-complete ID` undoes it). `patchfirst scans` lists the scans with their ids.
+- **Warnings** on import: the feeds are older than two days; the scan is more than 14 days older than the
+  feed data; the scan has clearly fewer hosts (under 70%) than the previous complete scan, which is how a
+  cut-short scan usually looks. Nothing is ever refused because of a warning.
+- **Where the file is.** In your OS user-data directory (`patchfirst info` shows the exact path), or in the
+  folder named by the environment variable `PATCHFIRST_DATA_DIR`. It holds the host names and findings of
+  your network, so it stays on your machine; `*.db` files are git-ignored. Only the scan file's base name is
+  stored, never its path. The schema is versioned: a database written by a newer patchfirst is refused.
 
 ### Hiding noise: informational findings and `--min-severity`
 
