@@ -90,8 +90,9 @@ patchfirst analyze <scanfile> [--top 10] [--exposed hosts.txt] [--include-info]
                               [--format table|csv|json] [--output FILE] [--offline]
 patchfirst update      # refresh the EPSS + KEV cache
 patchfirst info        # show cache status, feed dates and the scan history
-patchfirst import <scanfile> [--exposed hosts.txt] [--incomplete] [--offline]
-patchfirst scans [--mark-incomplete ID | --mark-complete ID]
+patchfirst import <scanfile> [--exposed hosts.txt] [--incomplete] [--offline]   # not in the PyPI release yet
+patchfirst scans [--mark-incomplete ID | --mark-complete ID]                      # not in the PyPI release yet
+patchfirst diff [--old ID] [--new ID] [--all] [--format table|csv|json] [--output FILE]   # not in the PyPI release yet
 ```
 
 ```powershell
@@ -190,6 +191,9 @@ counts fixes, and the summary line says how many there are:
 
 ### Keeping a history (`import`, `scans`)
 
+> **Not in the PyPI release yet.** `import`, `scans`, `diff` and the history line of `info` are on the
+> `main` branch and will ship in 0.3.0; `pip install patchfirst` (0.2.0) does not have them.
+
 `patchfirst import <scanfile>` stores a scan in a local SQLite file, so that later scans can be compared
 with it. Nothing is shown or ranked; `analyze` works as before and does not touch the history.
 
@@ -218,6 +222,39 @@ patchfirst scans
   folder named by the environment variable `PATCHFIRST_DATA_DIR`. It holds the host names and findings of
   your network, so it stays on your machine; `*.db` files are git-ignored. Only the scan file's base name is
   stored, never its path. The schema is versioned: a database written by a newer patchfirst is refused.
+
+### Comparing two scans (`diff`)
+
+`patchfirst diff` compares two imported scans (by default the latest and the one before it). It reads only
+the local history: nothing is downloaded and nothing is written.
+
+```powershell
+patchfirst diff
+patchfirst diff --old 3 --new 5 --all
+```
+
+Findings are matched by host and CVE (a finding without a CVE by scanner plugin and port). Each one gets a status:
+
+- **new**: in the newer scan only, and never seen on that host before. On a host that was not in the older scan
+  at all it says "new host".
+- **returned**: in the newer scan only, but it was in a scan before the older one.
+- **probably fixed**: in the older scan only, and the newer scan could have seen it: the host is in it, the
+  scan is complete, both come from the same scanner, and the host did not report less than half its old results.
+  It is "probably" because a missing finding is indirect evidence (a changed login or plugin set does the same).
+- **not confirmed**: in the older scan only, but one of those conditions fails; the reason is on the line. Never
+  read it as fixed.
+- **confirmed**: in both scans, so still open. Only counted, unless it changed tier or you pass `--all`.
+
+**Became urgent** is an alert on findings in both scans whose tier got better: typically added to CISA KEV, or
+EPSS rising over the 0.10 threshold. Every tier change shows why (KEV, EPSS, CVSS, exposure). The tiers are those
+stored on each import day, so a change means "between the two imports", not "between the two scan dates"; the
+header shows both import and feed dates.
+
+If only one of the scans was imported with `--exposed`, exposure means different things in the two, so changes
+caused only by exposure are not shown (their number is) and a warning says so.
+
+Tier 4 and plain "still open" findings are listed only with `--all`. `--format csv|json` and `--output FILE`
+work as in `analyze`; warnings go to stderr for csv and json (and to `warnings` in the JSON).
 
 ### Hiding noise: informational findings and `--min-severity`
 

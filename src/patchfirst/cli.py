@@ -13,7 +13,8 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from patchfirst import __version__, db, output
+from patchfirst import __version__, db, diff_output, output
+from patchfirst import diff as diff_module
 from patchfirst.exposure import ExposedHosts, parse_exposed_text
 from patchfirst.feeds import epss as epss_feed
 from patchfirst.feeds import kev as kev_feed
@@ -401,6 +402,60 @@ def scans(
         )
     console.print(table)
     console.print(Text(f"History: {path}", style="dim"))
+
+
+@app.command("diff")
+def diff_(
+    old: Annotated[
+        int | None,
+        typer.Option("--old", metavar="ID", help="The older scan (default: the one before --new)."),
+    ] = None,
+    new: Annotated[
+        int | None,
+        typer.Option("--new", metavar="ID", help="The newer scan (default: the latest)."),
+    ] = None,
+    show_all: Annotated[
+        bool, typer.Option("--all", help="Also list tier 4 and findings that are still open.")
+    ] = False,
+    fmt: Annotated[OutputFormat, typer.Option("--format", help="Output format.")] = (
+        OutputFormat.table
+    ),
+    out: Annotated[
+        Path | None, typer.Option("--output", help="Write to this file instead of stdout.")
+    ] = None,
+) -> None:
+    """Compare two imported scans: what is new, returned, probably fixed or now urgent."""
+    if not db.database_path().exists():
+        _fail("No scans imported yet. Run `patchfirst import <scanfile>` first.")
+    conn = _open_database()
+    try:
+        comparison = diff_module.compare(conn, old, new)
+    except diff_module.DiffError as exc:
+        _fail(str(exc))
+    except sqlite3.Error as exc:
+        _fail(f"Cannot use the history database: {exc}")
+    finally:
+        conn.close()
+
+    if fmt is OutputFormat.json:
+        _emit(diff_output.to_json(comparison, show_all), out)
+    elif fmt is OutputFormat.csv:
+        _emit(diff_output.to_csv(comparison, show_all), out)
+    if fmt is not OutputFormat.table:
+        for line in diff_output.header_lines(comparison)[2:]:
+            err_console.print(line)
+        return
+    renderables = diff_output.render(comparison, show_all)
+    if out is None:
+        for item in renderables:
+            console.print(item)
+        return
+    file_console = Console(
+        width=160, color_system=None, force_terminal=False, record=True, file=_Null()
+    )
+    for item in renderables:
+        file_console.print(item)
+    _write_file(out, file_console.export_text())
 
 
 @app.command()

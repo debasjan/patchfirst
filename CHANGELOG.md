@@ -9,6 +9,10 @@
   feeds or has clearly fewer hosts than the previous complete scan.
 - `patchfirst scans`: lists the imported scans; `--mark-incomplete ID` and `--mark-complete ID` change the flag.
 - `patchfirst info` shows where the history is and how many scans it holds.
+- `patchfirst diff`: compares two imported scans (new / returned / probably fixed / not confirmed / confirmed,
+  plus an alert when an old finding became urgent). A finding missing from a scan that is incomplete, lacks the
+  host, comes from another scanner or whose host reported far fewer results is "not confirmed", never fixed.
+  Tier changes show their reason; exposure-only changes are hidden when only one scan had `--exposed`.
 - The history lives in the OS user-data directory; `PATCHFIRST_DATA_DIR` overrides it.
 
 ## 0.2.0 - 2026-12-21
