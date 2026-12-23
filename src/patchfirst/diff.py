@@ -24,8 +24,8 @@ NEW = "new"
 RETURNED = "returned"
 PROBABLY_FIXED = "probably fixed"
 NOT_CONFIRMED = "not confirmed"
-CONFIRMED = "confirmed"  # in both scans: still open
-STATUSES = (NEW, RETURNED, PROBABLY_FIXED, NOT_CONFIRMED, CONFIRMED)
+STILL_OPEN = "still open"  # in both scans; says nothing about a fix
+STATUSES = (NEW, RETURNED, PROBABLY_FIXED, NOT_CONFIRMED, STILL_OPEN)
 
 
 class DiffError(Exception):
@@ -286,7 +286,7 @@ def _kept(
         t_old = t_new
     return (
         Entry(
-            CONFIRMED, clean(new["host_key"]), new["vuln_key"], new["cve"], clean(new["title"]),
+            STILL_OPEN, clean(new["host_key"]), new["vuln_key"], new["cve"], clean(new["title"]),
             t_old, t_new, urgent, why,
         ),
         hidden,

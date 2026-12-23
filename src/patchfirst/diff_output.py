@@ -13,13 +13,13 @@ from rich.table import Table
 from rich.text import Text
 
 from patchfirst.diff import (
-    CONFIRMED,
     NEW,
     NOT_CONFIRMED,
     PROBABLY_FIXED,
     RETURNED,
     SHOWN_TIER,
     STATUSES,
+    STILL_OPEN,
     Comparison,
     Entry,
 )
@@ -43,10 +43,10 @@ SECTIONS = (
     ("Became urgent", lambda e: e.urgent),
     ("New", lambda e: e.status == NEW),
     ("Returned", lambda e: e.status == RETURNED),
-    ("Tier changed", lambda e: e.status == CONFIRMED and e.tier_changed),
+    ("Tier changed", lambda e: e.status == STILL_OPEN and e.tier_changed),
     ("Probably fixed", lambda e: e.status == PROBABLY_FIXED),
     ("Not confirmed", lambda e: e.status == NOT_CONFIRMED),
-    ("Still open", lambda e: e.status == CONFIRMED),
+    ("Still open", lambda e: e.status == STILL_OPEN),
 )
 _ALWAYS_SHOWN = {
     "Became urgent",
@@ -78,7 +78,7 @@ def _section_of(entry: Entry) -> str:
 
 def summary_line(comparison: Comparison) -> str:
     parts = [f"{comparison.urgent:,} became urgent"]
-    for status in (NEW, RETURNED, PROBABLY_FIXED, NOT_CONFIRMED, CONFIRMED):
+    for status in (NEW, RETURNED, PROBABLY_FIXED, NOT_CONFIRMED, STILL_OPEN):
         parts.append(f"{comparison.count(status):,} {status}")
     return f"{comparison.compared:,} findings compared → " + ", ".join(parts)
 
@@ -155,7 +155,7 @@ def render(comparison: Comparison, show_all: bool) -> list:
         if entries:
             out.append(_table(entries))
     if not show_all:
-        still = comparison.count(CONFIRMED)
+        still = comparison.count(STILL_OPEN)
         out.append(Text(f"\nStill open: {still:,} (--all lists them, and tier 4)", style="dim"))
     return out
 

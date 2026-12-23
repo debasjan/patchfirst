@@ -128,11 +128,11 @@ def test_probably_fixed_when_the_host_was_scanned(conn):
     assert entry.tier_new is None
 
 
-def test_confirmed_when_in_both(conn):
+def test_still_open_when_in_both(conn):
     add_scan(conn, hosts={H1: {LOG4J: {"tier": 2}}})
     add_scan(conn, "2026-12-14", hosts={H1: {LOG4J: {"tier": 2}}})
     entry = by_key(diff.compare(conn), H1, LOG4J)
-    assert entry.status == diff.CONFIRMED
+    assert entry.status == diff.STILL_OPEN
     assert not entry.urgent and not entry.tier_changed
 
 

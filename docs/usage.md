@@ -243,7 +243,7 @@ Findings are matched by host and CVE (a finding without a CVE by scanner plugin 
   It is "probably" because a missing finding is indirect evidence (a changed login or plugin set does the same).
 - **not confirmed**: in the older scan only, but one of those conditions fails; the reason is on the line. Never
   read it as fixed.
-- **confirmed**: in both scans, so still open. Only counted, unless it changed tier or you pass `--all`.
+- **still open**: in both scans, so it was not fixed. Only counted, unless it changed tier or you pass `--all`.
 
 **Became urgent** is an alert on findings in both scans whose tier got better: typically added to CISA KEV, or
 EPSS rising over the 0.10 threshold. Every tier change shows why (KEV, EPSS, CVSS, exposure). The tiers are those
